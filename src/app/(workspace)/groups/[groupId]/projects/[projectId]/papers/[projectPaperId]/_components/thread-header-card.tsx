@@ -90,13 +90,13 @@ export function ThreadHeaderCard({
   const showEditButton = canEdit && !windowExpired;
 
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-      <div className="min-w-0 space-y-1">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+      <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-base font-semibold leading-snug tracking-tight text-ink">
+          <h2 className="min-w-0 break-words text-base font-semibold leading-snug tracking-tight text-ink">
             <LazyInlineMarkdownMath content={displayTitle} allowLinks />
           </h2>
-          {statusBadge}
+          <span className="shrink-0">{statusBadge}</span>
         </div>
         {meta}
       </div>
@@ -109,7 +109,7 @@ export function ThreadHeaderCard({
               variant="ghost"
               size="sm"
               onClick={() => setIsEditing(true)}
-              className="text-muted hover:bg-crimson-tint hover:text-crimson"
+              className="shrink-0 whitespace-nowrap text-muted hover:bg-crimson-tint hover:text-crimson"
             >
               <PencilIcon className="h-3.5 w-3.5" />
               <span>Edit</span>

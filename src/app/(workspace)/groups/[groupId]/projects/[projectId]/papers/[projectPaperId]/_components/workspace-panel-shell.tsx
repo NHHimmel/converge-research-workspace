@@ -21,15 +21,15 @@ function getDesktopGridClass(
   isReferenceOpen: boolean,
 ): string {
   if (isInfoOpen && isReferenceOpen) {
-    return "lg:grid-cols-[280px_minmax(0,1fr)_300px]";
+    return "lg:grid-cols-[280px_minmax(0,1fr)_300px] lg:gap-6";
   }
   if (isInfoOpen && !isReferenceOpen) {
-    return "lg:grid-cols-[300px_minmax(0,1fr)_0px]";
+    return "lg:grid-cols-[300px_minmax(0,1fr)] lg:gap-6";
   }
   if (!isInfoOpen && isReferenceOpen) {
-    return "lg:grid-cols-[0px_minmax(0,1fr)_320px]";
+    return "lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6";
   }
-  return "lg:grid-cols-[0px_minmax(0,1fr)_0px]";
+  return "lg:grid-cols-1";
 }
 
 export function CollapsibleAbstract({
@@ -160,14 +160,14 @@ export function WorkspacePanelShell({
         </div>
       </div>
 
-      <div className={`lg:grid lg:items-start lg:gap-0 ${desktopGridClass}`}>
+      <div className={`grid grid-cols-1 lg:items-start ${desktopGridClass}`}>
         <aside
           id={`${tabIdPrefix}-panel-info`}
           aria-label="Paper info"
           className={[
             "min-w-0",
             mobileTab === "info" ? "block" : "hidden",
-            isInfoOpen ? "lg:block lg:pr-6" : "lg:hidden",
+            isInfoOpen ? "lg:block" : "lg:hidden",
           ].join(" ")}
         >
           {paperInfo}
@@ -177,11 +177,11 @@ export function WorkspacePanelShell({
           id={`${tabIdPrefix}-panel-discussion`}
           aria-label="Paper discussion"
           className={[
-            "min-w-0",
+            "min-w-0 w-full",
             mobileTab === "discussion" ? "block" : "hidden lg:block",
           ].join(" ")}
         >
-          <div className="mx-auto w-full max-w-[72ch]">{children}</div>
+          <div className="w-full">{children}</div>
         </section>
 
         <aside
@@ -190,7 +190,7 @@ export function WorkspacePanelShell({
           className={[
             "min-w-0",
             mobileTab === "reference" ? "block" : "hidden",
-            isReferenceOpen ? "lg:block lg:pl-6" : "lg:hidden",
+            isReferenceOpen ? "lg:block" : "lg:hidden",
           ].join(" ")}
         >
           {referencePanel}

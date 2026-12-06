@@ -591,6 +591,7 @@ export default async function PaperDiscussionWorkspacePage({
                           variant="secondary"
                           size="sm"
                           pendingLabel="Updating..."
+                          className="shrink-0 whitespace-nowrap"
                         >
                           {activeThread.isResolved
                             ? "Reopen thread"
@@ -615,7 +616,7 @@ export default async function PaperDiscussionWorkspacePage({
             >
               <input type="hidden" name="thread" value={activeThread.id} />
 
-              <div className="flex-1">
+              <div className="min-w-0 flex-1">
                 <label
                   htmlFor="workspace-filter-type"
                   className="mb-1 block text-xs font-medium text-ink-secondary"
@@ -636,7 +637,7 @@ export default async function PaperDiscussionWorkspacePage({
                 </Select>
               </div>
 
-              <div className="flex-1">
+              <div className="min-w-0 flex-1">
                 <label
                   htmlFor="workspace-filter-epistemic"
                   className="mb-1 block text-xs font-medium text-ink-secondary"
