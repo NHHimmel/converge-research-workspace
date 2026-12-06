@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useId, useRef, useState } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,7 +15,6 @@ import {
   segmentedContainerClasses,
   segmentedItemClasses,
 } from "@/components/ui/segmented-control";
-import { SubmitButton } from "@/components/ui/submit-button";
 import type {
   ContributionType,
   EpistemicRole,
@@ -38,7 +37,7 @@ export interface ContributionComposerProps {
   threadId: string;
   parentId?: string;
   onCancel?: () => void;
-  onSuccess?: () => void;
+  onSuccess?: (created: ContributionItemDTO) => void;
 }
 
 export function ContributionComposer({
@@ -65,21 +64,35 @@ export function ContributionComposer({
   const [sectionLabel, setSectionLabel] = useState("");
   const [figureOrTableLabel, setFigureOrTableLabel] = useState("");
   const [passageQuote, setPassageQuote] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [actionState, setActionState] =
+    useState<DiscussionActionResult<ContributionItemDTO> | null>(null);
 
-  const lastSuccessIdRef = useRef<string | null>(null);
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isSubmitting) {
+      return;
+    }
 
-  const [actionState, formAction] = useActionState<
-    DiscussionActionResult<ContributionItemDTO> | null,
-    FormData
-  >(postContributionAction, null);
+    const formData = new FormData(event.currentTarget);
+    setIsSubmitting(true);
+    setActionState(null);
 
-  useEffect(() => {
-    if (
-      actionState?.ok &&
-      actionState.data?.id &&
-      lastSuccessIdRef.current !== actionState.data.id
-    ) {
-      lastSuccessIdRef.current = actionState.data.id;
+    try {
+      const result = await postContributionAction(formData);
+      if (!result || !result.ok) {
+        setActionState(
+          result ?? {
+            ok: false,
+            error: isReply
+              ? "Unable to post reply right now. Please try again."
+              : "Unable to post note right now. Please try again.",
+          },
+        );
+        return;
+      }
+
+      setActionState(result);
       setContributionType("observation");
       setEpistemicRole("interpretation");
       setBody("");
@@ -89,10 +102,28 @@ export function ContributionComposer({
       setFigureOrTableLabel("");
       setPassageQuote("");
       setAnchorsOpen(false);
-      onSuccess?.();
+
+      if (result.data) {
+        window.dispatchEvent(
+          new CustomEvent("converge:contribution-created", {
+            detail: { contribution: result.data },
+          }),
+        );
+        onSuccess?.(result.data);
+      }
+
       router.refresh();
+    } catch {
+      setActionState({
+        ok: false,
+        error: isReply
+          ? "Unable to post reply right now. Please try again."
+          : "Unable to post note right now. Please try again.",
+      });
+    } finally {
+      setIsSubmitting(false);
     }
-  }, [actionState, onSuccess, router]);
+  }
 
   const fieldErrors =
     actionState && !actionState.ok ? actionState.fieldErrors : undefined;
@@ -107,7 +138,7 @@ export function ContributionComposer({
 
   return (
     <form
-      action={formAction}
+      onSubmit={(event) => void handleSubmit(event)}
       className={[
         "rounded-lg border border-border bg-surface space-y-4",
         isReply ? "p-4 bg-canvas" : "p-5",
@@ -124,7 +155,13 @@ export function ContributionComposer({
           {isReply ? "Write a reply" : "Add a note"}
         </h3>
         {onCancel ? (
-          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={isSubmitting}
+            onClick={onCancel}
+          >
             Cancel
           </Button>
         ) : null}
@@ -397,15 +434,23 @@ export function ContributionComposer({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <SubmitButton
+        <Button
+          type="submit"
           variant="primary"
           size={isReply ? "sm" : "md"}
-          pendingLabel={isReply ? "Posting reply..." : "Posting..."}
+          isLoading={isSubmitting}
+          loadingLabel={isReply ? "Posting reply..." : "Posting..."}
         >
           {isReply ? "Post reply" : "Post note"}
-        </SubmitButton>
+        </Button>
         {onCancel ? (
-          <Button type="button" variant="secondary" size="sm" onClick={onCancel}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={isSubmitting}
+            onClick={onCancel}
+          >
             Cancel
           </Button>
         ) : null}

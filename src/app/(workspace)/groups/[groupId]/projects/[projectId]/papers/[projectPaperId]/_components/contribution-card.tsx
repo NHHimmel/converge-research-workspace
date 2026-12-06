@@ -69,6 +69,7 @@ export interface ContributionCardProps {
   currentUserId: string;
   myRole: GroupRole;
   onDeleted?: (contributionId: string, parentId: string | null) => void;
+  onReplied?: (reply: ContributionItemDTO) => void;
 }
 
 function formatTimestamp(iso: string): string {
@@ -341,6 +342,7 @@ export function ContributionCard({
   currentUserId,
   myRole,
   onDeleted,
+  onReplied,
 }: ContributionCardProps) {
   const [isReplying, setIsReplying] = useState(false);
 
@@ -374,7 +376,10 @@ export function ContributionCard({
             threadId={contribution.threadId}
             parentId={contribution.id}
             onCancel={() => setIsReplying(false)}
-            onSuccess={() => setIsReplying(false)}
+            onSuccess={(created) => {
+              setIsReplying(false);
+              onReplied?.(created);
+            }}
           />
         </div>
       ) : null}
@@ -457,6 +462,24 @@ function applyDeletionToItems(
   });
 }
 
+function appendReplyToItems(
+  items: RootContributionDTO[],
+  reply: ContributionItemDTO,
+): RootContributionDTO[] {
+  if (!reply.parentId) {
+    return items;
+  }
+  return items.map((root) => {
+    if (root.id !== reply.parentId) {
+      return root;
+    }
+    if (root.replies.some((existing) => existing.id === reply.id)) {
+      return root;
+    }
+    return { ...root, replies: [...root.replies, reply] };
+  });
+}
+
 export function ThreadContributionsList({
   initialItems,
   initialNextCursor,
@@ -489,6 +512,41 @@ export function ThreadContributionsList({
     setNextCursor((prev) => (prev === null && !initialHasMore ? null : prev ?? initialNextCursor));
     setHasMore((prev) => (prev ? prev : initialHasMore));
   }, [initialItems, initialNextCursor, initialHasMore]);
+
+  useEffect(() => {
+    function handleCreated(event: Event) {
+      const created = (
+        event as CustomEvent<{ contribution?: ContributionItemDTO }>
+      ).detail?.contribution;
+      if (!created || created.threadId !== threadId) {
+        return;
+      }
+      if (created.parentId) {
+        setItems((prev) => appendReplyToItems(prev, created));
+        return;
+      }
+      if (typeFilter && created.contributionType !== typeFilter) {
+        return;
+      }
+      if (epistemicFilter && created.epistemicRole !== epistemicFilter) {
+        return;
+      }
+      setItems((prev) => {
+        if (prev.some((existing) => existing.id === created.id)) {
+          return prev;
+        }
+        return [...prev, { ...created, parentId: null, replies: [] }];
+      });
+    }
+    window.addEventListener("converge:contribution-created", handleCreated);
+    return () => {
+      window.removeEventListener("converge:contribution-created", handleCreated);
+    };
+  }, [threadId, typeFilter, epistemicFilter]);
+
+  function handleReplied(reply: ContributionItemDTO) {
+    setItems((prev) => appendReplyToItems(prev, reply));
+  }
 
   function handleDeleted(contributionId: string, parentId: string | null) {
     setItems((prev) => applyDeletionToItems(prev, contributionId, parentId));
@@ -556,6 +614,7 @@ export function ThreadContributionsList({
             currentUserId={currentUserId}
             myRole={myRole}
             onDeleted={handleDeleted}
+            onReplied={handleReplied}
           />
         ))}
       </div>

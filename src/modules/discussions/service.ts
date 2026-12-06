@@ -1203,70 +1203,93 @@ export async function postContribution(
   const contributionId = String(createdRec.id);
   const threadRec = asRecord(thread);
 
-  const [bumpRes, activityRes, authorMap] = await Promise.all([
-    serviceClient
-      .from("discussion_threads")
-      .update({ updated_at: new Date().toISOString() })
-      .eq("id", validThreadId)
-      .eq("project_id", validProjectId),
-    serviceClient
-      .from("activity_events")
-      .insert({
-        group_id: access.groupId,
-        project_id: validProjectId,
-        actor_user_id: validUserId,
-        event_type: "contribution_posted",
-        entity_type: "contribution",
-        entity_id: contributionId,
-        metadata: {
-          thread_id: validThreadId,
-          thread_title: String(threadRec.title ?? ""),
-          project_paper_id: String(threadRec.project_paper_id ?? ""),
-          contribution_type: parsed.data.contributionType,
-          epistemic_role: parsed.data.epistemicRole,
-        },
-      })
-      .select("id")
-      .maybeSingle(),
-    fetchGroupPeerAuthorMap(db, access.groupId),
-  ]);
-
-  if (bumpRes.error) {
-    logger.warn("Failed to bump discussion thread updated_at", {
-      projectId: validProjectId,
-      threadId: validThreadId,
+  let authorMap = new Map<string, DiscussionAuthorDTO>();
+  try {
+    authorMap = await fetchGroupPeerAuthorMap(db, access.groupId);
+  } catch (err) {
+    logger.warn("Failed to load author map after posting contribution", {
+      groupId: access.groupId,
+      contributionId,
+      error: err,
     });
   }
-  if (activityRes.error) {
-    logger.warn("Failed to record contribution_posted activity", {
-      groupId: access.groupId,
-      projectId: validProjectId,
-      contributionId,
-    });
-  } else {
-    const activityEventId = asRecord(activityRes.data).id;
-    if (typeof activityEventId === "string") {
-      const threadCreatorId =
-        typeof threadRec.created_by_user_id === "string"
-          ? threadRec.created_by_user_id
-          : null;
-      const recipientUserIds =
-        parsed.data.parentId !== null
-          ? [parentAuthorId, threadCreatorId].filter(
-              (id): id is string => typeof id === "string",
-            )
-          : threadCreatorId
-            ? [threadCreatorId]
-            : [];
 
-      await createNotificationsForEvent({
-        groupId: access.groupId,
-        activityEventId,
-        actorUserId: validUserId,
-        recipientUserIds,
-        adminClient: serviceClient as unknown as NotificationsDbClient,
+  // Secondary side effects (thread timestamp bump, activity log, notifications)
+  // are isolated so they can never fail or break the response once the reply is saved.
+  try {
+    const [bumpOutcome, activityOutcome] = await Promise.allSettled([
+      serviceClient
+        .from("discussion_threads")
+        .update({ updated_at: new Date().toISOString() })
+        .eq("id", validThreadId)
+        .eq("project_id", validProjectId),
+      serviceClient
+        .from("activity_events")
+        .insert({
+          group_id: access.groupId,
+          project_id: validProjectId,
+          actor_user_id: validUserId,
+          event_type: "contribution_posted",
+          entity_type: "contribution",
+          entity_id: contributionId,
+          metadata: {
+            thread_id: validThreadId,
+            thread_title: String(threadRec.title ?? ""),
+            project_paper_id: String(threadRec.project_paper_id ?? ""),
+            contribution_type: parsed.data.contributionType,
+            epistemic_role: parsed.data.epistemicRole,
+          },
+        })
+        .select("id")
+        .maybeSingle(),
+    ]);
+
+    if (bumpOutcome.status === "rejected" || bumpOutcome.value.error) {
+      logger.warn("Failed to bump discussion thread updated_at", {
+        projectId: validProjectId,
+        threadId: validThreadId,
       });
     }
+
+    if (activityOutcome.status === "rejected" || activityOutcome.value.error) {
+      logger.warn("Failed to record contribution_posted activity", {
+        groupId: access.groupId,
+        projectId: validProjectId,
+        contributionId,
+      });
+    } else {
+      const activityEventId = asRecord(activityOutcome.value.data).id;
+      if (typeof activityEventId === "string") {
+        const threadCreatorId =
+          typeof threadRec.created_by_user_id === "string"
+            ? threadRec.created_by_user_id
+            : null;
+        const recipientUserIds =
+          parsed.data.parentId !== null
+            ? [parentAuthorId, threadCreatorId].filter(
+                (id): id is string => typeof id === "string",
+              )
+            : threadCreatorId
+              ? [threadCreatorId]
+              : [];
+
+        await createNotificationsForEvent({
+          groupId: access.groupId,
+          activityEventId,
+          actorUserId: validUserId,
+          recipientUserIds,
+          adminClient: serviceClient as unknown as NotificationsDbClient,
+        });
+      }
+    }
+  } catch (err) {
+    logger.warn("Secondary side effect failed after posting contribution", {
+      groupId: access.groupId,
+      projectId: validProjectId,
+      threadId: validThreadId,
+      contributionId,
+      error: err,
+    });
   }
 
   return mapContributionRow(createdRec, authorMap, new Map());

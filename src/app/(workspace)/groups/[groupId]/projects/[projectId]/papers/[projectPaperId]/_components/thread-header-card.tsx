@@ -57,9 +57,19 @@ export function ThreadHeaderCard({
         setDisplayCount((prev) => Math.max(0, prev - 1));
       }
     }
+    function handleCreated(event: Event) {
+      const detail = (
+        event as CustomEvent<{ contribution?: { threadId?: string } }>
+      ).detail;
+      if (detail?.contribution?.threadId === threadId) {
+        setDisplayCount((prev) => prev + 1);
+      }
+    }
     window.addEventListener("converge:contribution-deleted", handleDeleted);
+    window.addEventListener("converge:contribution-created", handleCreated);
     return () => {
       window.removeEventListener("converge:contribution-deleted", handleDeleted);
+      window.removeEventListener("converge:contribution-created", handleCreated);
     };
   }, [threadId]);
 

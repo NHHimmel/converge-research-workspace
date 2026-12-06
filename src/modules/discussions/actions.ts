@@ -277,9 +277,20 @@ export async function toggleThreadResolvedAction(
 }
 
 export async function postContributionAction(
+  formData: FormData,
+): Promise<DiscussionActionResult<ContributionItemDTO>>;
+export async function postContributionAction(
   _prevState: DiscussionActionResult<ContributionItemDTO> | null,
   formData: FormData,
+): Promise<DiscussionActionResult<ContributionItemDTO>>;
+export async function postContributionAction(
+  prevStateOrFormData:
+    | DiscussionActionResult<ContributionItemDTO>
+    | FormData
+    | null,
+  maybeFormData?: FormData,
 ): Promise<DiscussionActionResult<ContributionItemDTO>> {
+  const formData = extractFormData(prevStateOrFormData, maybeFormData);
   const requestId = createRequestId();
   const log = logger.withContext({ requestId, action: "postContributionAction" });
 
@@ -318,7 +329,16 @@ export async function postContributionAction(
       parsed.data,
     );
 
-    revalidateDiscussionPaths(groupId, projectId, projectPaperId);
+    try {
+      revalidateDiscussionPaths(groupId, projectId, projectPaperId);
+    } catch (revalidateErr) {
+      log.warn("revalidateDiscussionPaths failed after posting contribution", {
+        error: revalidateErr,
+        groupId,
+        projectId,
+        threadId,
+      });
+    }
 
     return {
       ok: true,
