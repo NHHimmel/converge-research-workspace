@@ -22,8 +22,8 @@ export function KatexMath({ tex, displayMode = false }: KatexMathProps) {
 
   if (displayMode) {
     return (
-      <div className="my-2 overflow-x-auto rounded-md border border-border bg-canvas px-4 py-2.5 text-center text-ink">
-        <span ref={containerRef} className="inline-block max-w-full" />
+      <div className="my-2 overflow-x-auto overflow-y-hidden rounded-md border border-border bg-canvas px-4 py-2.5 text-center text-ink">
+        <span ref={containerRef} className="inline-block align-middle" />
       </div>
     );
   }
@@ -31,7 +31,7 @@ export function KatexMath({ tex, displayMode = false }: KatexMathProps) {
   return (
     <span
       ref={containerRef}
-      className="inline-block max-w-full overflow-x-auto align-baseline text-current"
+      className="inline overflow-visible align-baseline text-current"
     />
   );
 }
