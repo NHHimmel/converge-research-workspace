@@ -424,7 +424,7 @@ export default async function DashboardPage() {
                               href={targetHref}
                               className="block px-5 py-3.5 transition-colors hover:bg-crimson-tint/60"
                             >
-                              <p className="text-sm font-normal leading-snug text-ink">
+                              <p className="line-clamp-2 text-sm font-normal leading-normal text-ink">
                                 <ActivityEventText event={event} scope="dashboard" />
                               </p>
                               <p className="mt-1 text-xs text-muted">

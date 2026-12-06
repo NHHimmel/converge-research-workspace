@@ -360,11 +360,12 @@ export default async function NotificationsPage({
                         <div className="flex flex-wrap items-center gap-2">
                           <Link
                             href={item.targetHref}
-                            className="group text-sm font-normal text-ink transition-colors hover:text-crimson hover:underline"
+                            className="group line-clamp-2 text-sm font-normal leading-normal text-ink transition-colors hover:text-crimson hover:underline"
                           >
                             <NotificationTitleText
                               title={item.title}
                               actorDisplayName={item.actorDisplayName}
+                              eventType={item.eventType}
                             />
                           </Link>
                           {!item.isRead ? (

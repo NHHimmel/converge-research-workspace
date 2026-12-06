@@ -629,16 +629,16 @@ async function ActivityTabSection({
                 key={event.id}
                 className="flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-surface/80 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="text-sm font-normal text-ink">
+                <div className="min-w-0 text-sm font-normal leading-normal text-ink">
                   {event.projectId ? (
                     <Link
                       href={`/groups/${groupId}/projects/${event.projectId}`}
-                      className="hover:underline"
+                      className="line-clamp-2 hover:underline"
                     >
                       <ActivityEventText event={event} scope="group" />
                     </Link>
                   ) : (
-                    <span>
+                    <span className="line-clamp-2">
                       <ActivityEventText event={event} scope="group" />
                     </span>
                   )}

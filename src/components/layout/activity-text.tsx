@@ -1,11 +1,17 @@
 import type { GroupActivityItem } from "@/modules/groups/types";
+import { LazyInlineMarkdownMath } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/lazy-markdown-content";
 
 export type ActivityScope = "dashboard" | "group" | "project";
 
-export function formatActivityAction(
+interface ActivityActionParts {
+  prefix: string;
+  richTitle?: string;
+}
+
+function getActivityActionParts(
   event: GroupActivityItem,
   scope: ActivityScope = "dashboard",
-): string {
+): ActivityActionParts {
   const title =
     typeof event.metadata.title === "string" &&
     event.metadata.title.trim().length > 0
@@ -16,11 +22,15 @@ export function formatActivityAction(
 
   switch (event.eventType) {
     case "member_joined":
-      return "joined the group";
+      return { prefix: "joined the group" };
     case "paper_added":
-      return title ? `added paper "${title}"` : "added a paper";
+      return title
+        ? { prefix: "added paper ", richTitle: title }
+        : { prefix: "added a paper" };
     case "thread_created":
-      return title ? `started thread "${title}"` : "started a discussion thread";
+      return title
+        ? { prefix: "started thread ", richTitle: title }
+        : { prefix: "started a discussion thread" };
     case "contribution_posted": {
       const threadTitle =
         typeof event.metadata.thread_title === "string" &&
@@ -28,28 +38,50 @@ export function formatActivityAction(
           ? event.metadata.thread_title.trim()
           : null;
       if (threadTitle) {
-        return scope === "dashboard"
-          ? `posted a note in "${threadTitle}"`
-          : `posted a contribution in "${threadTitle}"`;
+        return {
+          prefix:
+            scope === "dashboard"
+              ? "posted a note in "
+              : "posted a contribution in ",
+          richTitle: threadTitle,
+        };
       }
-      return scope === "dashboard" ? "posted a note" : "posted a contribution";
+      return {
+        prefix:
+          scope === "dashboard" ? "posted a note" : "posted a contribution",
+      };
     }
     case "project_updated":
       if (verb === "created") {
         if (title) {
-          return `created project "${title}"`;
+          return { prefix: `created project "${title}"` };
         }
-        return scope === "project" ? "created this project" : "created a project";
+        return {
+          prefix:
+            scope === "project" ? "created this project" : "created a project",
+        };
       }
       if (title) {
-        return scope === "project"
-          ? `updated "${title}"`
-          : `updated project "${title}"`;
+        return {
+          prefix:
+            scope === "project"
+              ? `updated "${title}"`
+              : `updated project "${title}"`,
+        };
       }
-      return scope === "project"
-        ? "updated project details"
-        : "updated a project";
+      return {
+        prefix:
+          scope === "project" ? "updated project details" : "updated a project",
+      };
   }
+}
+
+export function formatActivityAction(
+  event: GroupActivityItem,
+  scope: ActivityScope = "dashboard",
+): string {
+  const parts = getActivityActionParts(event, scope);
+  return parts.richTitle ? `${parts.prefix}"${parts.richTitle}"` : parts.prefix;
 }
 
 export function ActivityEventText({
@@ -59,13 +91,20 @@ export function ActivityEventText({
   event: GroupActivityItem;
   scope?: ActivityScope;
 }) {
-  const action = formatActivityAction(event, scope);
+  const { prefix, richTitle } = getActivityActionParts(event, scope);
   return (
     <>
       <strong className="font-semibold text-ink">
         {event.actorDisplayName}
       </strong>{" "}
-      {action}
+      {prefix}
+      {richTitle ? (
+        <>
+          &ldquo;
+          <LazyInlineMarkdownMath content={richTitle} />
+          &rdquo;
+        </>
+      ) : null}
     </>
   );
 }
@@ -73,24 +112,51 @@ export function ActivityEventText({
 export function NotificationTitleText({
   title,
   actorDisplayName,
+  eventType,
 }: {
   title: string;
   actorDisplayName: string;
+  eventType?: GroupActivityItem["eventType"];
 }) {
   const trimmedActor = actorDisplayName.trim();
-  if (
+  const hasActorPrefix =
     trimmedActor.length > 0 &&
     title.startsWith(trimmedActor) &&
-    (title.length === trimmedActor.length || /\s/.test(title[trimmedActor.length]!))
-  ) {
+    (title.length === trimmedActor.length ||
+      /\s/.test(title[trimmedActor.length]!));
+
+  const rest = hasActorPrefix ? title.slice(trimmedActor.length) : title;
+  const shouldRenderQuotedTitle =
+    !eventType ||
+    eventType === "thread_created" ||
+    eventType === "contribution_posted" ||
+    eventType === "paper_added";
+
+  const quoteStart = shouldRenderQuotedTitle ? rest.indexOf('"') : -1;
+  const quoteEnd = shouldRenderQuotedTitle ? rest.lastIndexOf('"') : -1;
+  const hasQuotedSegment = quoteStart !== -1 && quoteEnd > quoteStart;
+
+  const renderedRest = hasQuotedSegment ? (
+    <>
+      {rest.slice(0, quoteStart)}
+      &ldquo;
+      <LazyInlineMarkdownMath content={rest.slice(quoteStart + 1, quoteEnd)} />
+      &rdquo;
+      {rest.slice(quoteEnd + 1)}
+    </>
+  ) : (
+    rest
+  );
+
+  if (hasActorPrefix) {
     return (
       <>
         <strong className="font-semibold text-ink group-hover:text-crimson">
           {trimmedActor}
         </strong>
-        {title.slice(trimmedActor.length)}
+        {renderedRest}
       </>
     );
   }
-  return <>{title}</>;
+  return <>{renderedRest}</>;
 }

@@ -448,11 +448,12 @@ export function NotificationTray({ initialData }: NotificationTrayProps) {
                           <Link
                             href={item.targetHref}
                             onClick={() => setOpen(false)}
-                            className="group block text-xs font-normal leading-snug text-ink hover:text-crimson hover:underline"
+                            className="group line-clamp-2 text-xs font-normal leading-normal text-ink hover:text-crimson hover:underline"
                           >
                             <NotificationTitleText
                               title={item.title}
                               actorDisplayName={item.actorDisplayName}
+                              eventType={item.eventType}
                             />
                           </Link>
                           <p className="mt-0.5 truncate text-[11px] text-muted">

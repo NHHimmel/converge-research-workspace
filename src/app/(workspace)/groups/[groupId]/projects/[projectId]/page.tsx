@@ -470,7 +470,7 @@ export default async function ProjectOverviewPage({
                         key={event.id}
                         className="flex flex-col gap-0.5 px-3.5 py-2.5 transition-colors hover:bg-surface/80"
                       >
-                        <span className="font-normal leading-snug text-ink">
+                        <span className="line-clamp-2 font-normal leading-normal text-ink">
                           <ActivityEventText event={event} scope="project" />
                         </span>
                         <span className="text-xs text-muted tabular-nums">
