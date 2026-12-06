@@ -4,7 +4,12 @@ import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/authz/guards";
 import { AppError } from "@/lib/errors";
 import { createRequestId, logger } from "@/lib/logging/logger";
-import { formatZodErrors } from "@/lib/validation/primitives";
+import type { PageResult } from "@/lib/db/cursor";
+import {
+  formatZodErrors,
+  type ContributionType,
+  type EpistemicRole,
+} from "@/lib/validation/primitives";
 import {
   createThreadSchema,
   editContributionSchema,
@@ -18,6 +23,7 @@ import {
   createThread,
   deletePromotedCandidate,
   editContribution,
+  listThreadContributions,
   postContribution,
   promoteContribution,
   softDeleteContribution,
@@ -28,6 +34,7 @@ import type {
   DeletePromotedCandidateResult,
   DiscussionActionResult,
   PromotedCandidateDTO,
+  RootContributionDTO,
   ThreadListItemDTO,
 } from "@/modules/discussions/types";
 
@@ -570,5 +577,49 @@ export async function deletePromotedCandidateAction(
       candidateId,
     });
     return mapActionError(err, "Unable to remove promoted candidate right now.");
+  }
+}
+
+export async function loadMoreContributionsAction(input: {
+  groupId: string;
+  projectId: string;
+  threadId: string;
+  cursor: string;
+  type?: ContributionType;
+  epistemic?: EpistemicRole;
+}): Promise<DiscussionActionResult<PageResult<RootContributionDTO>>> {
+  const requestId = createRequestId();
+  const log = logger.withContext({
+    requestId,
+    action: "loadMoreContributionsAction",
+  });
+
+  try {
+    const session = await requireSession();
+    const page = await listThreadContributions(
+      input.projectId,
+      input.threadId,
+      session.userId,
+      input.groupId,
+      {
+        cursor: input.cursor,
+        limit: 25,
+        ...(input.type ? { type: input.type } : {}),
+        ...(input.epistemic ? { epistemic: input.epistemic } : {}),
+      },
+    );
+
+    return {
+      ok: true,
+      data: page,
+    };
+  } catch (err) {
+    log.error("loadMoreContributionsAction failed", {
+      error: err,
+      groupId: input.groupId,
+      projectId: input.projectId,
+      threadId: input.threadId,
+    });
+    return mapActionError(err, "Unable to load more notes right now.");
   }
 }

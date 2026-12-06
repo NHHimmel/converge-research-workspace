@@ -167,7 +167,9 @@ export function WorkspacePanelShell({
           className={[
             "min-w-0",
             mobileTab === "info" ? "block" : "hidden",
-            isInfoOpen ? "lg:block" : "lg:hidden",
+            isInfoOpen
+              ? "lg:sticky lg:top-20 lg:block lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:overscroll-contain"
+              : "lg:hidden",
           ].join(" ")}
         >
           {paperInfo}
@@ -190,7 +192,9 @@ export function WorkspacePanelShell({
           className={[
             "min-w-0",
             mobileTab === "reference" ? "block" : "hidden",
-            isReferenceOpen ? "lg:block" : "lg:hidden",
+            isReferenceOpen
+              ? "lg:sticky lg:top-20 lg:block lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:overscroll-contain"
+              : "lg:hidden",
           ].join(" ")}
         >
           {referencePanel}

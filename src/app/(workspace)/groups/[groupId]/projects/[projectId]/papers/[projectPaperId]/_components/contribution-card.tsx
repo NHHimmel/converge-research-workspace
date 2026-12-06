@@ -1,26 +1,53 @@
 "use client";
 
-import { lazy, Suspense, useId, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { AvatarInitials } from "@/components/layout/avatar-initials";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmActionForm } from "@/components/ui/confirm-action-form";
 import { FormField, Textarea } from "@/components/ui/field";
-import type { GroupRole } from "@/lib/validation/primitives";
-import { softDeleteContributionAction } from "@/modules/discussions/actions";
+import type {
+  ContributionType,
+  EpistemicRole,
+  GroupRole,
+} from "@/lib/validation/primitives";
+import {
+  loadMoreContributionsAction,
+  softDeleteContributionAction,
+} from "@/modules/discussions/actions";
 import type {
   ContributionAnchorDTO,
   ContributionItemDTO,
   RootContributionDTO,
 } from "@/modules/discussions/types";
-import { ContributionComposer } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/contribution-composer";
 import {
   CandidateTypeBadge,
   ContributionTypeBadge,
   EpistemicRoleBadge,
 } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/discussion-badges";
 import { LazyMarkdownMathContent } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/lazy-markdown-content";
+import type { ContributionComposerProps } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/contribution-composer";
+
+const LazyContributionComposerInner = lazy(() =>
+  import(
+    "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/contribution-composer"
+  ).then((mod) => ({ default: mod.ContributionComposer })),
+);
+
+export function LazyContributionComposer(props: ContributionComposerProps) {
+  return (
+    <Suspense
+      fallback={
+        <div className="rounded-lg border border-border bg-surface p-5 text-xs text-muted shadow-2xs">
+          Loading note composer...
+        </div>
+      }
+    >
+      <LazyContributionComposerInner {...props} />
+    </Suspense>
+  );
+}
 
 const LazyEditContributionForm = lazy(() =>
   import(
@@ -41,6 +68,7 @@ export interface ContributionCardProps {
   projectPaperId: string;
   currentUserId: string;
   myRole: GroupRole;
+  onDeleted?: (contributionId: string, parentId: string | null) => void;
 }
 
 function formatTimestamp(iso: string): string {
@@ -84,6 +112,7 @@ interface ContributionEntryProps {
   myRole: GroupRole;
   isReplying?: boolean;
   onToggleReply?: () => void;
+  onDeleted?: (contributionId: string, parentId: string | null) => void;
 }
 
 function ContributionEntry({
@@ -96,6 +125,7 @@ function ContributionEntry({
   myRole,
   isReplying = false,
   onToggleReply,
+  onDeleted,
 }: ContributionEntryProps) {
   const [mode, setMode] = useState<"view" | "edit" | "promote">("view");
   const deleteReasonId = useId();
@@ -231,6 +261,7 @@ function ContributionEntry({
             confirmLabel="Delete note"
             confirmPendingLabel="Deleting..."
             action={softDeleteContributionAction}
+            onSuccess={() => onDeleted?.(item.id, item.parentId)}
             hiddenFields={{
               groupId,
               projectId,
@@ -309,8 +340,15 @@ export function ContributionCard({
   projectPaperId,
   currentUserId,
   myRole,
+  onDeleted,
 }: ContributionCardProps) {
   const [isReplying, setIsReplying] = useState(false);
+
+  const visibleReplies = contribution.replies.filter((reply) => !reply.isDeleted);
+
+  if (contribution.isDeleted && visibleReplies.length === 0) {
+    return null;
+  }
 
   return (
     <article className="rounded-lg border border-border bg-surface p-5 shadow-2xs space-y-4">
@@ -324,11 +362,12 @@ export function ContributionCard({
         myRole={myRole}
         isReplying={isReplying}
         onToggleReply={() => setIsReplying((prev) => !prev)}
+        onDeleted={onDeleted}
       />
 
       {isReplying && !contribution.isDeleted ? (
         <div className="border-l-2 border-border pl-4">
-          <ContributionComposer
+          <LazyContributionComposer
             groupId={groupId}
             projectId={projectId}
             projectPaperId={projectPaperId}
@@ -340,9 +379,9 @@ export function ContributionCard({
         </div>
       ) : null}
 
-      {contribution.replies.length > 0 ? (
+      {visibleReplies.length > 0 ? (
         <div className="space-y-3 border-l-2 border-border pl-4 pt-1">
-          {contribution.replies.map((reply) => (
+          {visibleReplies.map((reply) => (
             <div
               key={reply.id}
               className="rounded-md border border-border bg-canvas/70 p-3.5"
@@ -355,11 +394,188 @@ export function ContributionCard({
                 projectPaperId={projectPaperId}
                 currentUserId={currentUserId}
                 myRole={myRole}
+                onDeleted={onDeleted}
               />
             </div>
           ))}
         </div>
       ) : null}
     </article>
+  );
+}
+
+export interface ThreadContributionsListProps {
+  initialItems: RootContributionDTO[];
+  initialNextCursor: string | null;
+  initialHasMore: boolean;
+  groupId: string;
+  projectId: string;
+  projectPaperId: string;
+  threadId: string;
+  currentUserId: string;
+  myRole: GroupRole;
+  typeFilter?: ContributionType;
+  epistemicFilter?: EpistemicRole;
+  emptyFallback: React.ReactNode;
+}
+
+function applyDeletionToItems(
+  items: RootContributionDTO[],
+  contributionId: string,
+  parentId: string | null,
+): RootContributionDTO[] {
+  const deletedAt = new Date().toISOString();
+  if (parentId === null) {
+    return items.flatMap((root) => {
+      if (root.id !== contributionId) {
+        return [root];
+      }
+      const hasActiveReplies = root.replies.some((r) => !r.isDeleted);
+      if (!hasActiveReplies) {
+        return [];
+      }
+      return [
+        {
+          ...root,
+          isDeleted: true,
+          deletedAt,
+          body: "",
+        },
+      ];
+    });
+  }
+
+  return items.flatMap((root) => {
+    if (root.id !== parentId) {
+      return [root];
+    }
+    const nextReplies = root.replies.filter((r) => r.id !== contributionId);
+    if (root.isDeleted && nextReplies.every((r) => r.isDeleted)) {
+      return [];
+    }
+    return [{ ...root, replies: nextReplies }];
+  });
+}
+
+export function ThreadContributionsList({
+  initialItems,
+  initialNextCursor,
+  initialHasMore,
+  groupId,
+  projectId,
+  projectPaperId,
+  threadId,
+  currentUserId,
+  myRole,
+  typeFilter,
+  epistemicFilter,
+  emptyFallback,
+}: ThreadContributionsListProps) {
+  const [items, setItems] = useState<RootContributionDTO[]>(initialItems);
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
+  const [hasMore, setHasMore] = useState<boolean>(initialHasMore);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setItems((prev) => {
+      if (prev.length <= initialItems.length) {
+        return initialItems;
+      }
+      const refreshedIds = new Set(initialItems.map((item) => item.id));
+      const extraLoaded = prev.filter((item) => !refreshedIds.has(item.id));
+      return [...initialItems, ...extraLoaded];
+    });
+    setNextCursor((prev) => (prev === null && !initialHasMore ? null : prev ?? initialNextCursor));
+    setHasMore((prev) => (prev ? prev : initialHasMore));
+  }, [initialItems, initialNextCursor, initialHasMore]);
+
+  function handleDeleted(contributionId: string, parentId: string | null) {
+    setItems((prev) => applyDeletionToItems(prev, contributionId, parentId));
+    window.dispatchEvent(
+      new CustomEvent("converge:contribution-deleted", {
+        detail: { threadId },
+      }),
+    );
+  }
+
+  async function handleLoadMore() {
+    if (!nextCursor || isLoadingMore) {
+      return;
+    }
+    setIsLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const res = await loadMoreContributionsAction({
+        groupId,
+        projectId,
+        threadId,
+        cursor: nextCursor,
+        ...(typeFilter ? { type: typeFilter } : {}),
+        ...(epistemicFilter ? { epistemic: epistemicFilter } : {}),
+      });
+      if (!res.ok || !res.data) {
+        setLoadMoreError(
+          !res.ok ? res.error : "Unable to load more notes right now.",
+        );
+        return;
+      }
+      const nextPage = res.data;
+      setItems((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        const appended = nextPage.items.filter((item) => !seen.has(item.id));
+        return [...prev, ...appended];
+      });
+      setNextCursor(nextPage.nextCursor);
+      setHasMore(nextPage.hasMore);
+    } catch {
+      setLoadMoreError("Unable to load more notes right now.");
+    } finally {
+      setIsLoadingMore(false);
+    }
+  }
+
+  const visibleItems = items.filter(
+    (item) => !item.isDeleted || item.replies.some((r) => !r.isDeleted),
+  );
+
+  if (visibleItems.length === 0 && !hasMore) {
+    return <>{emptyFallback}</>;
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-4">
+        {visibleItems.map((contribution) => (
+          <ContributionCard
+            key={contribution.id}
+            contribution={contribution}
+            groupId={groupId}
+            projectId={projectId}
+            projectPaperId={projectPaperId}
+            currentUserId={currentUserId}
+            myRole={myRole}
+            onDeleted={handleDeleted}
+          />
+        ))}
+      </div>
+
+      {loadMoreError ? <Alert variant="error">{loadMoreError}</Alert> : null}
+
+      {hasMore && nextCursor ? (
+        <div className="flex justify-center pt-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            isLoading={isLoadingMore}
+            loadingLabel="Loading more..."
+            onClick={() => void handleLoadMore()}
+          >
+            Load more notes
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }

@@ -20,7 +20,8 @@ export interface ThreadHeaderCardProps {
   createdAt: string;
   canEdit: boolean;
   statusBadge: ReactNode;
-  meta: ReactNode;
+  metaPrefix: string;
+  contributionCount: number;
   resolveControl?: ReactNode;
 }
 
@@ -32,16 +33,35 @@ export function ThreadHeaderCard({
   createdAt,
   canEdit,
   statusBadge,
-  meta,
+  metaPrefix,
+  contributionCount,
   resolveControl,
 }: ThreadHeaderCardProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [displayTitle, setDisplayTitle] = useState(initialTitle);
+  const [displayCount, setDisplayCount] = useState(contributionCount);
   const [windowExpired, setWindowExpired] = useState(false);
 
   useEffect(() => {
     setDisplayTitle(initialTitle);
   }, [initialTitle]);
+
+  useEffect(() => {
+    setDisplayCount(contributionCount);
+  }, [contributionCount]);
+
+  useEffect(() => {
+    function handleDeleted(event: Event) {
+      const detail = (event as CustomEvent<{ threadId?: string }>).detail;
+      if (detail?.threadId === threadId) {
+        setDisplayCount((prev) => Math.max(0, prev - 1));
+      }
+    }
+    window.addEventListener("converge:contribution-deleted", handleDeleted);
+    return () => {
+      window.removeEventListener("converge:contribution-deleted", handleDeleted);
+    };
+  }, [threadId]);
 
   useEffect(() => {
     if (!canEdit) {
@@ -98,7 +118,10 @@ export function ThreadHeaderCard({
           </h2>
           <span className="shrink-0">{statusBadge}</span>
         </div>
-        {meta}
+        <p className="text-xs text-muted tabular-nums">
+          {metaPrefix} · {displayCount}{" "}
+          {displayCount === 1 ? "note" : "notes"}
+        </p>
       </div>
 
       {showEditButton || resolveControl ? (

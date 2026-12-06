@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { Alert } from "@/components/ui/alert";
 import {
@@ -24,6 +25,8 @@ export interface ConfirmActionFormProps {
   confirmVariant?: ButtonVariant;
   cancelLabel?: string;
   action: (formData: FormData) => ConfirmActionResult | Promise<ConfirmActionResult>;
+  onSuccess?: (result: ConfirmActionResult) => void;
+  refreshOnSuccess?: boolean;
   hiddenFields?: Record<string, string>;
   children?: ReactNode;
 }
@@ -49,14 +52,18 @@ export function ConfirmActionForm({
   confirmVariant = "danger",
   cancelLabel = "Cancel",
   action,
+  onSuccess,
+  refreshOnSuccess = true,
   hiddenFields,
   children,
 }: ConfirmActionFormProps) {
+  const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const descriptionId = useId();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   function openDialog() {
     setErrorMessage(null);
@@ -64,6 +71,9 @@ export function ConfirmActionForm({
   }
 
   function closeDialog() {
+    if (isSubmitting) {
+      return;
+    }
     setErrorMessage(null);
     dialogRef.current?.close();
   }
@@ -74,13 +84,14 @@ export function ConfirmActionForm({
   }
 
   function handleBackdropClick(event: React.MouseEvent<HTMLDialogElement>) {
-    if (event.target === dialogRef.current) {
+    if (event.target === dialogRef.current && !isSubmitting) {
       closeDialog();
     }
   }
 
   async function handleFormAction(formData: FormData) {
     setErrorMessage(null);
+    setIsSubmitting(true);
     try {
       const result = await action(formData);
       if (result && typeof result === "object" && "ok" in result && !result.ok) {
@@ -89,12 +100,18 @@ export function ConfirmActionForm({
         );
         return;
       }
-      closeDialog();
+      dialogRef.current?.close();
+      onSuccess?.(result);
+      if (refreshOnSuccess) {
+        router.refresh();
+      }
     } catch (err) {
       if (isNextRedirectError(err)) {
         throw err;
       }
       setErrorMessage("Unable to complete this action right now. Please try again.");
+    } finally {
+      setIsSubmitting(false);
     }
   }
 
@@ -106,7 +123,7 @@ export function ConfirmActionForm({
         variant={triggerVariant}
         size={triggerSize}
         className={triggerClassName}
-        disabled={triggerDisabled}
+        disabled={triggerDisabled || isSubmitting}
         onClick={openDialog}
       >
         {triggerLabel}
@@ -153,6 +170,7 @@ export function ConfirmActionForm({
               type="button"
               variant="secondary"
               size="sm"
+              disabled={isSubmitting}
               onClick={closeDialog}
             >
               {cancelLabel}

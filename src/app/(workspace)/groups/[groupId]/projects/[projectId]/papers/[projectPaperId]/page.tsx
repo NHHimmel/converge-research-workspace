@@ -19,7 +19,6 @@ import { Select } from "@/components/ui/field";
 import { FilterForm } from "@/components/ui/filter-form";
 import {
   ChevronLeftIcon,
-  ChevronRightIcon,
   ExternalLinkIcon,
 } from "@/components/ui/icons";
 import { SubmitButton } from "@/components/ui/submit-button";
@@ -44,8 +43,10 @@ import {
   METADATA_SOURCE_LABELS,
   VerificationBadge,
 } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/_components/paper-ui";
-import { ContributionCard } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/contribution-card";
-import { ContributionComposer } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/contribution-composer";
+import {
+  LazyContributionComposer,
+  ThreadContributionsList,
+} from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/contribution-card";
 import { CreateThreadForm } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/create-thread-form";
 import {
   CONTRIBUTION_TYPE_OPTIONS,
@@ -191,7 +192,7 @@ export default async function PaperDiscussionWorkspacePage({
           ...(typeFilter ? { type: typeFilter } : {}),
           ...(epistemicFilter ? { epistemic: epistemicFilter } : {}),
           ...(cursor ? { cursor } : {}),
-          limit: 20,
+          limit: 25,
         },
       );
     } catch (err) {
@@ -554,16 +555,8 @@ export default async function PaperDiscussionWorkspacePage({
                   statusBadge={
                     <ThreadStatusBadge isResolved={activeThread.isResolved} />
                   }
-                  meta={
-                    <CardDescription className="text-xs">
-                      Started by {activeThread.createdBy.displayName} ·{" "}
-                      {formatDate(activeThread.createdAt)} ·{" "}
-                      {activeThread.contributionCount}{" "}
-                      {activeThread.contributionCount === 1
-                        ? "note"
-                        : "notes"}
-                    </CardDescription>
-                  }
+                  metaPrefix={`Started by ${activeThread.createdBy.displayName} · ${formatDate(activeThread.createdAt)}`}
+                  contributionCount={activeThread.contributionCount}
                   resolveControl={
                     canToggleResolved ? (
                       <form action={toggleResolvedFormAction}>
@@ -664,94 +657,53 @@ export default async function PaperDiscussionWorkspacePage({
                 title="Unable to load thread notes"
                 description="Something went wrong while loading notes for this thread. Please refresh and try again."
               />
-            ) : contributionsPage.items.length === 0 ? (
-              <EmptyState
-                title={
-                  hasContributionFilters
-                    ? "No notes match your filters"
-                    : "No notes in this thread yet"
-                }
-                description={
-                  hasContributionFilters
-                    ? "Reset your filters to view all notes in this thread."
-                    : "Post the first note below and optionally anchor it to a page or quote."
-                }
-                action={
-                  hasContributionFilters ? (
-                    <Link
-                      href={buildWorkspaceHref(workspaceBasePath, {
-                        thread: activeThread.id,
-                      })}
-                      className={buttonClasses({
-                        variant: "secondary",
-                        size: "md",
-                      })}
-                    >
-                      Clear filters
-                    </Link>
-                  ) : undefined
+            ) : (
+              <ThreadContributionsList
+                key={`${activeThread.id}:${typeFilter ?? ""}:${epistemicFilter ?? ""}:${cursor ?? ""}`}
+                initialItems={contributionsPage.items}
+                initialNextCursor={contributionsPage.nextCursor}
+                initialHasMore={contributionsPage.hasMore}
+                groupId={paper.groupId}
+                projectId={paper.projectId}
+                projectPaperId={paper.projectPaperId}
+                threadId={activeThread.id}
+                currentUserId={session.userId}
+                myRole={paper.myRole}
+                typeFilter={typeFilter}
+                epistemicFilter={epistemicFilter}
+                emptyFallback={
+                  <EmptyState
+                    title={
+                      hasContributionFilters
+                        ? "No notes match your filters"
+                        : "No notes in this thread yet"
+                    }
+                    description={
+                      hasContributionFilters
+                        ? "Reset your filters to view all notes in this thread."
+                        : "Post the first note below and optionally anchor it to a page or quote."
+                    }
+                    action={
+                      hasContributionFilters ? (
+                        <Link
+                          href={buildWorkspaceHref(workspaceBasePath, {
+                            thread: activeThread.id,
+                          })}
+                          className={buttonClasses({
+                            variant: "secondary",
+                            size: "md",
+                          })}
+                        >
+                          Clear filters
+                        </Link>
+                      ) : undefined
+                    }
+                  />
                 }
               />
-            ) : (
-              <div className="space-y-4">
-                <div className="space-y-4">
-                  {contributionsPage.items.map((contribution) => (
-                    <ContributionCard
-                      key={contribution.id}
-                      contribution={contribution}
-                      groupId={paper.groupId}
-                      projectId={paper.projectId}
-                      projectPaperId={paper.projectPaperId}
-                      currentUserId={session.userId}
-                      myRole={paper.myRole}
-                    />
-                  ))}
-                </div>
-
-                {cursor || contributionsPage.hasMore ? (
-                  <div className="flex items-center justify-between border-t border-border pt-4">
-                    {cursor ? (
-                      <Link
-                        href={buildWorkspaceHref(workspaceBasePath, {
-                          thread: activeThread.id,
-                          type: typeFilter,
-                          epistemic: epistemicFilter,
-                        })}
-                        className={buttonClasses({
-                          variant: "secondary",
-                          size: "sm",
-                        })}
-                      >
-                        <ChevronLeftIcon className="h-3.5 w-3.5" />
-                        <span>First page</span>
-                      </Link>
-                    ) : (
-                      <span />
-                    )}
-                    {contributionsPage.hasMore &&
-                    contributionsPage.nextCursor ? (
-                      <Link
-                        href={buildWorkspaceHref(workspaceBasePath, {
-                          thread: activeThread.id,
-                          type: typeFilter,
-                          epistemic: epistemicFilter,
-                          cursor: contributionsPage.nextCursor,
-                        })}
-                        className={buttonClasses({
-                          variant: "secondary",
-                          size: "sm",
-                        })}
-                      >
-                        <span>Next</span>
-                        <ChevronRightIcon className="h-3.5 w-3.5" />
-                      </Link>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
             )}
 
-            <ContributionComposer
+            <LazyContributionComposer
               key={activeThread.id}
               groupId={paper.groupId}
               projectId={paper.projectId}
