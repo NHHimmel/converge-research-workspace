@@ -1,0 +1,10 @@
+project_id = "research-workspace"
+
+[db]
+major_version = 15
+
+[auth]
+enable_signup = true
+
+[auth.email]
+enable_confirmations = true

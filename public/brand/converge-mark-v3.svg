@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <g id="perspective-lines" opacity="0.5">
+    <line id="line-outer-top" x1="24" y1="4" x2="59" y2="32" stroke="#77736F" stroke-width="1.6" stroke-linecap="round" />
+    <line id="line-outer-bottom" x1="24" y1="60" x2="59" y2="32" stroke="#77736F" stroke-width="1.6" stroke-linecap="round" />
+    <line id="line-mid-top" x1="3" y1="9.6" x2="59" y2="32" stroke="#77736F" stroke-width="1.6" stroke-linecap="round" />
+    <line id="line-mid-bottom" x1="3" y1="54.4" x2="59" y2="32" stroke="#77736F" stroke-width="1.6" stroke-linecap="round" />
+    <line id="line-inner-top" x1="3" y1="20.8" x2="59" y2="32" stroke="#77736F" stroke-width="1.6" stroke-linecap="round" />
+    <line id="line-inner-bottom" x1="3" y1="43.2" x2="59" y2="32" stroke="#77736F" stroke-width="1.6" stroke-linecap="round" />
+  </g>
+  <g id="stepped-quads">
+    <polygon id="quad-back" points="13,22.8 19,24 19,40 13,41.2" fill="#A52A35" fill-opacity="0.35" />
+    <polygon id="quad-mid" points="23,17.6 31,20.8 31,43.2 23,46.4" fill="#A52A35" fill-opacity="0.65" />
+    <polygon id="quad-front" points="35,12.8 45,20.8 45,43.2 35,51.2" fill="#A52A35" />
+  </g>
+  <circle id="focal-point" cx="59" cy="32" r="2.5" fill="#A52A35" />
+</svg>

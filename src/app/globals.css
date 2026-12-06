@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #F7F6F2;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #F1EFEA;
+  --color-border: #E5E1DC;
+  --color-border-strong: #D4CEC6;
+  --color-ink: #252525;
+  --color-ink-secondary: #524F4C;
+  --color-muted: #77736F;
+  --color-crimson: #A52A35;
+  --color-crimson-hover: #8B222C;
+  --color-crimson-active: #721B23;
+  --color-crimson-tint: #FAF0F1;
+  --color-crimson-tint-hover: #F3DFE1;
+  --color-crimson-border: #E6C5C8;
+  --color-crimson-ink: #7F1D27;
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system,
+    BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: var(--font-source-serif-4), ui-serif, Georgia, Cambria,
+    "Times New Roman", Times, serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo,
+    Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+:root {
+  color-scheme: light;
+}
+
+*:focus-visible {
+  outline: 2px solid #A52A35;
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes converge-progress {
+  0% {
+    transform: translateX(-65%);
+  }
+  100% {
+    transform: translateX(165%);
+  }
+}
+
+.animate-converge-progress {
+  animation: converge-progress 1.1s ease-in-out infinite;
+}
