@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { BrandMark } from "@/components/layout/brand-mark";
+import { Footer } from "@/components/layout/footer";
 import { buttonClasses } from "@/components/ui/button";
 import {
   Card,
@@ -213,14 +214,7 @@ export default async function HomePage() {
         </section>
       </main>
 
-      <footer className="border-t border-border bg-surface">
-        <div className="mx-auto flex max-w-5xl flex-col gap-2 px-4 py-6 text-xs text-muted sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <p className="font-medium text-ink">Private by default</p>
-          <p>
-            {BRAND.name} — {BRAND.shortTagline}
-          </p>
-        </div>
-      </footer>
+      <Footer isSignedIn={isSignedIn} />
     </div>
   );
 }
