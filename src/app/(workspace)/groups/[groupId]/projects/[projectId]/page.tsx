@@ -12,30 +12,21 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { ConfirmActionForm } from "@/components/ui/confirm-action-form";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { AppError } from "@/lib/errors";
 import type { GroupRole } from "@/lib/validation/primitives";
 import { getOptionalSessionUser } from "@/modules/auth/service";
-import { deletePromotedCandidateAction } from "@/modules/discussions/actions";
-import {
-  listProjectPromotedCandidates,
-  listProjectThreads,
-} from "@/modules/discussions/service";
-import type { PromotedCandidateDTO } from "@/modules/discussions/types";
+import { listProjectThreads } from "@/modules/discussions/service";
 import { listProjectPapers } from "@/modules/papers/service";
 import {
   READING_STATUS_LABELS,
   READING_STATUS_VARIANTS,
 } from "@/modules/papers/types";
 import { getProjectOverview } from "@/modules/projects/service";
+import { listProjectSavedItems } from "@/modules/saved-items/service";
 import { ProjectHeaderNav } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/_components/project-header-nav";
-import {
-  CandidateTypeBadge,
-  ContributionTypeBadge,
-  EpistemicRoleBadge,
-  ThreadStatusBadge,
-} from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/discussion-badges";
+import { ProjectSavedItemsList } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/_components/project-saved-items-card";
+import { ThreadStatusBadge } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/discussion-badges";
 import { LazyInlineMarkdownMath } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/lazy-markdown-content";
 
 export const dynamic = "force-dynamic";
@@ -68,21 +59,6 @@ function formatTimestamp(iso: string): string {
   });
 }
 
-function formatSourceAnchor(anchor: PromotedCandidateDTO["sourceAnchor"]): string | null {
-  const parts: string[] = [];
-  if (anchor.pageNumber !== null) {
-    parts.push(`p. ${anchor.pageNumber}`);
-  }
-  if (anchor.sectionLabel) {
-    const trimmed = anchor.sectionLabel.trim();
-    parts.push(/^sec(tion)?\b/i.test(trimmed) ? trimmed : `Sec ${trimmed}`);
-  }
-  if (anchor.figureOrTableLabel) {
-    parts.push(anchor.figureOrTableLabel.trim());
-  }
-  return parts.length > 0 ? parts.join(" · ") : null;
-}
-
 function isAuthzError(err: unknown): boolean {
   return (
     err instanceof AppError &&
@@ -100,13 +76,13 @@ export default async function ProjectOverviewPage({
 
   const { groupId, projectId } = await params;
 
-  const [overviewRes, papersRes, threadsRes, candidatesRes] =
+  const [overviewRes, papersRes, threadsRes, savedItemsRes] =
     await Promise.allSettled([
       getProjectOverview(projectId, session.userId, groupId),
       listProjectPapers(projectId, session.userId, groupId, { limit: 5 }),
       listProjectThreads(projectId, session.userId, groupId, { limit: 5 }),
-      listProjectPromotedCandidates(projectId, session.userId, groupId, {
-        limit: 5,
+      listProjectSavedItems(projectId, session.userId, groupId, {
+        limit: 4,
       }),
     ]);
 
@@ -117,23 +93,22 @@ export default async function ProjectOverviewPage({
     throw overviewRes.reason;
   }
 
-  for (const res of [papersRes, threadsRes, candidatesRes]) {
+  for (const res of [papersRes, threadsRes, savedItemsRes]) {
     if (res.status === "rejected" && isAuthzError(res.reason)) {
       return <PermissionDeniedState backHref="/dashboard" />;
     }
   }
 
-  const { project, myRole, membersPreview, recentActivity, paperCount, threadCount } =
+  const { project, membersPreview, recentActivity, paperCount, threadCount } =
     overviewRes.value;
   const basePath = `/groups/${project.groupId}/projects/${project.id}`;
-  const isAdminOrOwner = myRole === "owner" || myRole === "admin";
 
   const recentPapers =
     papersRes.status === "fulfilled" ? papersRes.value.items : null;
   const recentThreads =
     threadsRes.status === "fulfilled" ? threadsRes.value.items : null;
-  const promotedCandidates =
-    candidatesRes.status === "fulfilled" ? candidatesRes.value.items : null;
+  const savedItemsPage =
+    savedItemsRes.status === "fulfilled" ? savedItemsRes.value : null;
 
   return (
     <div className="space-y-6">
@@ -303,109 +278,41 @@ export default async function ProjectOverviewPage({
 
           <Card>
             <CardHeader>
-              <CardTitle>Research Gaps &amp; Ideas</CardTitle>
-              <CardDescription>
-                Key gaps and ideas saved from paper discussions.
-              </CardDescription>
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <CardTitle>Saved</CardTitle>
+                    <span className="inline-flex items-center rounded-full border border-border bg-canvas px-2 py-0.5 text-[11px] font-medium text-muted">
+                      Private
+                    </span>
+                  </div>
+                  <CardDescription className="mt-1">
+                    Your private saved notes from discussions in this project.
+                  </CardDescription>
+                </div>
+                <Link
+                  href="/saved"
+                  className={buttonClasses({ variant: "secondary", size: "sm" })}
+                >
+                  <span>View all</span>
+                  <ChevronRightIcon className="h-3.5 w-3.5" />
+                </Link>
+              </div>
             </CardHeader>
             <CardContent>
-              {promotedCandidates === null ? (
+              {savedItemsPage === null ? (
                 <ErrorState
-                  title="Unable to load research gaps & ideas"
-                  description="Refresh to retry loading saved items."
+                  title="Unable to load saved notes"
+                  description="Refresh to retry loading your saved items."
                 />
-              ) : promotedCandidates.length === 0 ? (
-                <p className="text-sm text-muted">
-                  No saved gaps or ideas yet. Save any insightful note inside a
-                  paper thread to surface it here.
-                </p>
               ) : (
-                <ul className="space-y-3">
-                  {promotedCandidates.map((candidate) => {
-                    const anchorText = formatSourceAnchor(candidate.sourceAnchor);
-                    const provenanceHref =
-                      candidate.projectPaperId && candidate.threadId
-                        ? `${basePath}/papers/${candidate.projectPaperId}?thread=${candidate.threadId}#contribution-${candidate.sourceContributionId}`
-                        : null;
-                    const canDeleteCandidate =
-                      candidate.createdBy.id === session.userId ||
-                      isAdminOrOwner;
-
-                    return (
-                      <li
-                        key={candidate.id}
-                        className="rounded-md border border-border bg-canvas/80 p-4 space-y-2.5"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <CandidateTypeBadge type={candidate.candidateType} />
-                              <h3 className="text-sm font-semibold text-ink">
-                                {candidate.title}
-                              </h3>
-                            </div>
-                          </div>
-                          {canDeleteCandidate ? (
-                            <ConfirmActionForm
-                              triggerLabel="Remove"
-                              triggerVariant="ghost"
-                              triggerSize="sm"
-                              triggerClassName="text-red-700 hover:bg-red-50 hover:text-red-800"
-                              title={`Remove "${candidate.title}"?`}
-                              description="Removes this item from the project overview. The original discussion note stays intact."
-                              confirmLabel="Remove"
-                              confirmPendingLabel="Removing..."
-                              action={deletePromotedCandidateAction}
-                              hiddenFields={{
-                                groupId: project.groupId,
-                                projectId: project.id,
-                                candidateId: candidate.id,
-                                projectPaperId: candidate.projectPaperId,
-                              }}
-                            />
-                          ) : null}
-                        </div>
-
-                        <p className="text-sm leading-relaxed text-ink-secondary whitespace-pre-line">
-                          {candidate.summary}
-                        </p>
-
-                        <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted">
-                          <ContributionTypeBadge
-                            type={candidate.sourceContributionType}
-                          />
-                          <EpistemicRoleBadge
-                            role={candidate.sourceEpistemicRole}
-                          />
-                          <span>
-                            From{" "}
-                            <strong className="font-medium text-ink">
-                              {candidate.sourceAuthorDisplayName}
-                            </strong>
-                          </span>
-                          {anchorText ? (
-                            <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-ink-secondary border border-border">
-                              {anchorText}
-                            </span>
-                          ) : null}
-                          {provenanceHref ? (
-                            <Link
-                              href={provenanceHref}
-                              className={buttonClasses({
-                                variant: "ghost",
-                                size: "sm",
-                                className: "ml-auto text-crimson hover:text-crimson-hover",
-                              })}
-                            >
-                              <span>View in thread</span>
-                              <ChevronRightIcon className="h-3.5 w-3.5" />
-                            </Link>
-                          ) : null}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
+                <ProjectSavedItemsList
+                  groupId={project.groupId}
+                  projectId={project.id}
+                  initialItems={savedItemsPage.items}
+                  initialNextCursor={savedItemsPage.nextCursor}
+                  initialHasMore={savedItemsPage.hasMore}
+                />
               )}
             </CardContent>
           </Card>

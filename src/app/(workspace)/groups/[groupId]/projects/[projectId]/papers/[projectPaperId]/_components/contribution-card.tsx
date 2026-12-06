@@ -1,12 +1,9 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useId, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { AvatarInitials } from "@/components/layout/avatar-initials";
-import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ConfirmActionForm } from "@/components/ui/confirm-action-form";
-import { FormField, Textarea } from "@/components/ui/field";
 import type {
   ContributionType,
   EpistemicRole,
@@ -14,15 +11,16 @@ import type {
 } from "@/lib/validation/primitives";
 import {
   loadMoreContributionsAction,
-  softDeleteContributionAction,
+  toggleUpvoteAction,
 } from "@/modules/discussions/actions";
 import type {
   ContributionAnchorDTO,
   ContributionItemDTO,
+  ContributionSavedItemDTO,
   RootContributionDTO,
 } from "@/modules/discussions/types";
+import type { SavedCategoryDTO } from "@/modules/saved-items/types";
 import {
-  CandidateTypeBadge,
   ContributionTypeBadge,
   EpistemicRoleBadge,
 } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/discussion-badges";
@@ -55,11 +53,84 @@ const LazyEditContributionForm = lazy(() =>
   ).then((mod) => ({ default: mod.EditContributionForm })),
 );
 
-const LazyPromoteContributionForm = lazy(() =>
+const LazyDeleteContributionDialog = lazy(() =>
   import(
     "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/contribution-forms"
-  ).then((mod) => ({ default: mod.PromoteContributionForm })),
+  ).then((mod) => ({ default: mod.DeleteContributionDialog })),
 );
+
+const LazySaveItemModal = lazy(() =>
+  import("@/components/saved-items/save-item-modal").then((mod) => ({
+    default: mod.SaveItemModal,
+  })),
+);
+
+function UpvoteArrowIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg
+      className="h-4 w-4 shrink-0"
+      viewBox="0 0 24 24"
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 4 4.5 13H9.5V20H14.5V13H19.5L12 4Z" />
+    </svg>
+  );
+}
+
+function ReplyIcon() {
+  return (
+    <svg
+      className="h-4 w-4 shrink-0"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9 17 4 12l5-5" />
+      <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+    </svg>
+  );
+}
+
+function SaveBookmarkIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg
+      className="h-4 w-4 shrink-0"
+      viewBox="0 0 24 24"
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
+    </svg>
+  );
+}
+
+function MoreDotsIcon() {
+  return (
+    <svg
+      className="h-4 w-4 shrink-0"
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <circle cx="5" cy="12" r="1.6" />
+      <circle cx="12" cy="12" r="1.6" />
+      <circle cx="19" cy="12" r="1.6" />
+    </svg>
+  );
+}
 
 export interface ContributionCardProps {
   contribution: RootContributionDTO;
@@ -68,6 +139,16 @@ export interface ContributionCardProps {
   projectPaperId: string;
   currentUserId: string;
   myRole: GroupRole;
+  onOpenSaveModal: (
+    item: ContributionItemDTO,
+    triggerEl: HTMLButtonElement | null,
+  ) => void;
+  onUpvoteChange: (
+    contributionId: string,
+    parentId: string | null,
+    upvoted: boolean,
+    upvoteCount: number,
+  ) => void;
   onDeleted?: (contributionId: string, parentId: string | null) => void;
   onReplied?: (reply: ContributionItemDTO) => void;
 }
@@ -113,6 +194,16 @@ interface ContributionEntryProps {
   myRole: GroupRole;
   isReplying?: boolean;
   onToggleReply?: () => void;
+  onOpenSaveModal: (
+    item: ContributionItemDTO,
+    triggerEl: HTMLButtonElement | null,
+  ) => void;
+  onUpvoteChange: (
+    contributionId: string,
+    parentId: string | null,
+    upvoted: boolean,
+    upvoteCount: number,
+  ) => void;
   onDeleted?: (contributionId: string, parentId: string | null) => void;
 }
 
@@ -126,15 +217,116 @@ function ContributionEntry({
   myRole,
   isReplying = false,
   onToggleReply,
+  onOpenSaveModal,
+  onUpvoteChange,
   onDeleted,
 }: ContributionEntryProps) {
-  const [mode, setMode] = useState<"view" | "edit" | "promote">("view");
-  const deleteReasonId = useId();
+  const [isEditing, setIsEditing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+
+  const [upvoted, setUpvoted] = useState(item.viewerHasUpvoted);
+  const [upvoteCount, setUpvoteCount] = useState(item.upvoteCount);
+  const [upvoteError, setUpvoteError] = useState<string | null>(null);
+  const isUpvotingRef = useRef(false);
+
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+
+  useEffect(() => {
+    if (!isUpvotingRef.current) {
+      setUpvoted(item.viewerHasUpvoted);
+      setUpvoteCount(item.upvoteCount);
+    }
+  }, [item.viewerHasUpvoted, item.upvoteCount]);
+
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+
+    function handlePointerDown(event: PointerEvent) {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(event.target as Node)
+      ) {
+        setMenuOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMenuOpen(false);
+        menuTriggerRef.current?.focus();
+      }
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [menuOpen]);
 
   const isAuthor = item.author.id === currentUserId;
   const isModerator = myRole === "owner" || myRole === "admin";
+  const canEdit = !item.isDeleted && isAuthor;
   const canDelete = !item.isDeleted && (isAuthor || isModerator);
+  const showOverflowMenu = canEdit || canDelete;
   const isModeratingPeer = isModerator && !isAuthor;
+  const isSaved = item.viewerSavedItem !== null;
+
+  async function handleToggleUpvote() {
+    if (isUpvotingRef.current) {
+      return;
+    }
+    isUpvotingRef.current = true;
+    setUpvoteError(null);
+
+    const prevUpvoted = upvoted;
+    const prevCount = upvoteCount;
+    const nextUpvoted = !prevUpvoted;
+    const nextCount = Math.max(0, prevCount + (nextUpvoted ? 1 : -1));
+
+    setUpvoted(nextUpvoted);
+    setUpvoteCount(nextCount);
+
+    try {
+      const res = await toggleUpvoteAction({
+        groupId,
+        projectId,
+        contributionId: item.id,
+      });
+
+      if (!res.ok || !res.data) {
+        setUpvoted(prevUpvoted);
+        setUpvoteCount(prevCount);
+        setUpvoteError(
+          !res.ok ? res.error : "Unable to update upvote right now.",
+        );
+        return;
+      }
+
+      setUpvoted(res.data.upvoted);
+      setUpvoteCount(res.data.upvoteCount);
+      onUpvoteChange(
+        item.id,
+        item.parentId,
+        res.data.upvoted,
+        res.data.upvoteCount,
+      );
+    } catch {
+      setUpvoted(prevUpvoted);
+      setUpvoteCount(prevCount);
+      setUpvoteError("Unable to update upvote right now.");
+    } finally {
+      isUpvotingRef.current = false;
+    }
+  }
 
   if (item.isDeleted) {
     return (
@@ -199,102 +391,131 @@ function ContributionEntry({
 
       <LazyMarkdownMathContent content={item.body} />
 
-      {item.promotions.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          {item.promotions.map((promotion) => (
-            <span
-              key={promotion.id}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-canvas px-2 py-1 text-xs text-ink"
-            >
-              <CandidateTypeBadge type={promotion.candidateType} />
-              <span className="font-medium">{promotion.title}</span>
-            </span>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="flex flex-wrap items-center gap-2 pt-1">
-        {isRoot && onToggleReply ? (
-          <Button
+      <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2">
+        <div className="flex items-center gap-1">
+          <button
             type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onToggleReply}
-          >
-            {isReplying ? "Close reply" : "Reply"}
-          </Button>
-        ) : null}
-
-        {isAuthor ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setMode((prev) => (prev === "edit" ? "view" : "edit"))}
-          >
-            {mode === "edit" ? "Close edit" : "Edit"}
-          </Button>
-        ) : null}
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() =>
-            setMode((prev) => (prev === "promote" ? "view" : "promote"))
-          }
-        >
-          {mode === "promote" ? "Close" : "Save Gap/Idea"}
-        </Button>
-
-        {canDelete ? (
-          <ConfirmActionForm
-            triggerLabel="Delete"
-            triggerVariant="ghost"
-            triggerSize="sm"
-            triggerClassName="text-red-700 hover:bg-red-50 hover:text-red-800"
-            title="Delete note?"
-            description={
-              isModeratingPeer
-                ? "Removes this note's content while keeping any replies."
-                : "Removes your note's content while keeping any replies."
+            aria-pressed={upvoted}
+            aria-label={
+              upvoted
+                ? `Remove upvote (${upvoteCount})`
+                : `Upvote note (${upvoteCount})`
             }
-            confirmLabel="Delete note"
-            confirmPendingLabel="Deleting..."
-            action={softDeleteContributionAction}
-            onSuccess={() => onDeleted?.(item.id, item.parentId)}
-            hiddenFields={{
-              groupId,
-              projectId,
-              projectPaperId,
-              contributionId: item.id,
-            }}
+            title={upvoted ? "Remove upvote" : "Upvote"}
+            onClick={() => void handleToggleUpvote()}
+            className={[
+              "inline-flex h-8 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-crimson",
+              upvoted
+                ? "border-crimson-border bg-crimson-tint text-crimson"
+                : "border-transparent text-muted hover:bg-surface-subtle hover:text-ink",
+            ].join(" ")}
           >
-            {isModeratingPeer ? (
-              <div className="space-y-2">
-                <Alert variant="warning">
-                  Moderator deletion: this action is recorded in the group audit
-                  log.
-                </Alert>
-                <FormField
-                  htmlFor={deleteReasonId}
-                  label="Moderation reason (optional)"
-                >
-                  <Textarea
-                    id={deleteReasonId}
-                    name="reason"
-                    rows={2}
-                    maxLength={500}
-                    placeholder="Optional note for the audit log..."
-                  />
-                </FormField>
+            <UpvoteArrowIcon filled={upvoted} />
+            <span className="tabular-nums">{upvoteCount}</span>
+          </button>
+
+          {isRoot && onToggleReply ? (
+            <button
+              type="button"
+              aria-expanded={isReplying}
+              aria-label={isReplying ? "Close reply composer" : "Reply to note"}
+              title={isReplying ? "Close reply" : "Reply"}
+              onClick={onToggleReply}
+              className={[
+                "inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-crimson",
+                isReplying
+                  ? "border-crimson-border bg-crimson-tint text-crimson"
+                  : "border-transparent text-muted hover:bg-surface-subtle hover:text-ink",
+              ].join(" ")}
+            >
+              <ReplyIcon />
+            </button>
+          ) : null}
+
+          <button
+            ref={saveButtonRef}
+            type="button"
+            aria-pressed={isSaved}
+            aria-label={isSaved ? "Edit saved note" : "Save note"}
+            title={isSaved ? "Saved — click to edit or remove" : "Save note"}
+            onClick={() => onOpenSaveModal(item, saveButtonRef.current)}
+            className={[
+              "inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-crimson",
+              isSaved
+                ? "border-crimson-border bg-crimson-tint text-crimson hover:bg-crimson-tint-hover"
+                : "border-transparent text-muted hover:bg-surface-subtle hover:text-ink",
+            ].join(" ")}
+          >
+            <SaveBookmarkIcon filled={isSaved} />
+          </button>
+        </div>
+
+        {showOverflowMenu ? (
+          <div ref={menuContainerRef} className="relative">
+            <button
+              ref={menuTriggerRef}
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-controls={menuId}
+              aria-label="More note actions"
+              title="More actions"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:bg-surface-subtle hover:text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-crimson"
+            >
+              <MoreDotsIcon />
+            </button>
+
+            {menuOpen ? (
+              <div
+                id={menuId}
+                role="menu"
+                aria-label="Note actions"
+                className="absolute right-0 top-full z-20 mt-1 w-36 rounded-md border border-border bg-canvas py-1 shadow-md"
+              >
+                {canEdit ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setIsEditing((prev) => !prev);
+                    }}
+                    className="flex w-full items-center px-3 py-1.5 text-left text-xs font-medium text-ink transition-colors hover:bg-surface-subtle cursor-pointer"
+                  >
+                    {isEditing ? "Close edit" : "Edit"}
+                  </button>
+                ) : null}
+
+                {canDelete ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setDeleteDialogOpen(true);
+                    }}
+                    className="flex w-full items-center px-3 py-1.5 text-left text-xs font-medium text-crimson transition-colors hover:bg-crimson-tint cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                ) : null}
               </div>
             ) : null}
-          </ConfirmActionForm>
+          </div>
         ) : null}
       </div>
 
-      {mode === "edit" ? (
+      {upvoteError ? (
+        <div
+          role="alert"
+          className="rounded-md border border-crimson-border bg-crimson-tint px-3 py-1.5 text-xs text-crimson-ink"
+        >
+          {upvoteError}
+        </div>
+      ) : null}
+
+      {isEditing ? (
         <Suspense
           fallback={
             <div className="mt-3 rounded-md border border-border bg-canvas p-3.5 text-xs text-muted">
@@ -307,26 +528,27 @@ function ContributionEntry({
             groupId={groupId}
             projectId={projectId}
             projectPaperId={projectPaperId}
-            onCancel={() => setMode("view")}
-            onSuccess={() => setMode("view")}
+            onCancel={() => setIsEditing(false)}
+            onSuccess={() => setIsEditing(false)}
           />
         </Suspense>
       ) : null}
 
-      {mode === "promote" ? (
-        <Suspense
-          fallback={
-            <div className="mt-3 rounded-md border border-border bg-canvas p-3.5 text-xs text-muted">
-              Loading form...
-            </div>
-          }
-        >
-          <LazyPromoteContributionForm
-            item={item}
+      {deleteDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyDeleteContributionDialog
+            isOpen={deleteDialogOpen}
+            onClose={() => {
+              setDeleteDialogOpen(false);
+              menuTriggerRef.current?.focus();
+            }}
             groupId={groupId}
             projectId={projectId}
-            onCancel={() => setMode("view")}
-            onSuccess={() => setMode("view")}
+            projectPaperId={projectPaperId}
+            contributionId={item.id}
+            parentId={item.parentId}
+            isModeratingPeer={isModeratingPeer}
+            onDeleted={onDeleted}
           />
         </Suspense>
       ) : null}
@@ -341,6 +563,8 @@ export function ContributionCard({
   projectPaperId,
   currentUserId,
   myRole,
+  onOpenSaveModal,
+  onUpvoteChange,
   onDeleted,
   onReplied,
 }: ContributionCardProps) {
@@ -364,6 +588,8 @@ export function ContributionCard({
         myRole={myRole}
         isReplying={isReplying}
         onToggleReply={() => setIsReplying((prev) => !prev)}
+        onOpenSaveModal={onOpenSaveModal}
+        onUpvoteChange={onUpvoteChange}
         onDeleted={onDeleted}
       />
 
@@ -399,6 +625,8 @@ export function ContributionCard({
                 projectPaperId={projectPaperId}
                 currentUserId={currentUserId}
                 myRole={myRole}
+                onOpenSaveModal={onOpenSaveModal}
+                onUpvoteChange={onUpvoteChange}
                 onDeleted={onDeleted}
               />
             </div>
@@ -413,6 +641,7 @@ export interface ThreadContributionsListProps {
   initialItems: RootContributionDTO[];
   initialNextCursor: string | null;
   initialHasMore: boolean;
+  initialSavedCategories: SavedCategoryDTO[];
   groupId: string;
   projectId: string;
   projectPaperId: string;
@@ -480,10 +709,37 @@ function appendReplyToItems(
   });
 }
 
+function updateContributionInItems(
+  items: RootContributionDTO[],
+  contributionId: string,
+  parentId: string | null,
+  updater: (entry: ContributionItemDTO) => ContributionItemDTO,
+): RootContributionDTO[] {
+  if (parentId === null) {
+    return items.map((root) =>
+      root.id === contributionId
+        ? { ...updater(root), parentId: null, replies: root.replies }
+        : root,
+    );
+  }
+  return items.map((root) => {
+    if (root.id !== parentId) {
+      return root;
+    }
+    return {
+      ...root,
+      replies: root.replies.map((reply) =>
+        reply.id === contributionId ? updater(reply) : reply,
+      ),
+    };
+  });
+}
+
 export function ThreadContributionsList({
   initialItems,
   initialNextCursor,
   initialHasMore,
+  initialSavedCategories,
   groupId,
   projectId,
   projectPaperId,
@@ -500,6 +756,30 @@ export function ThreadContributionsList({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 
+  const [savedCategories, setSavedCategories] = useState<SavedCategoryDTO[]>(
+    initialSavedCategories,
+  );
+  const [saveTarget, setSaveTarget] = useState<ContributionItemDTO | null>(null);
+  const saveTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setSavedCategories((prev) => {
+      if (initialSavedCategories.length === 0 && prev.length > 0) {
+        return prev;
+      }
+      const byId = new Map<string, SavedCategoryDTO>();
+      for (const cat of initialSavedCategories) {
+        byId.set(cat.id, cat);
+      }
+      for (const cat of prev) {
+        if (!byId.has(cat.id)) {
+          byId.set(cat.id, cat);
+        }
+      }
+      return Array.from(byId.values());
+    });
+  }, [initialSavedCategories]);
+
   useEffect(() => {
     setItems((prev) => {
       if (prev.length <= initialItems.length) {
@@ -509,7 +789,9 @@ export function ThreadContributionsList({
       const extraLoaded = prev.filter((item) => !refreshedIds.has(item.id));
       return [...initialItems, ...extraLoaded];
     });
-    setNextCursor((prev) => (prev === null && !initialHasMore ? null : prev ?? initialNextCursor));
+    setNextCursor((prev) =>
+      prev === null && !initialHasMore ? null : (prev ?? initialNextCursor),
+    );
     setHasMore((prev) => (prev ? prev : initialHasMore));
   }, [initialItems, initialNextCursor, initialHasMore]);
 
@@ -555,6 +837,56 @@ export function ThreadContributionsList({
         detail: { threadId },
       }),
     );
+  }
+
+  function handleUpvoteChange(
+    contributionId: string,
+    parentId: string | null,
+    upvoted: boolean,
+    upvoteCount: number,
+  ) {
+    setItems((prev) =>
+      updateContributionInItems(prev, contributionId, parentId, (entry) => ({
+        ...entry,
+        viewerHasUpvoted: upvoted,
+        upvoteCount,
+      })),
+    );
+  }
+
+  function handleSavedItemChange(
+    contributionId: string,
+    parentId: string | null,
+    nextSavedItem: ContributionSavedItemDTO | null,
+  ) {
+    setItems((prev) =>
+      updateContributionInItems(prev, contributionId, parentId, (entry) => ({
+        ...entry,
+        viewerSavedItem: nextSavedItem,
+      })),
+    );
+  }
+
+  function handleCategoryCreated(category: SavedCategoryDTO) {
+    setSavedCategories((prev) => {
+      if (prev.some((existing) => existing.id === category.id)) {
+        return prev;
+      }
+      return [...prev, category];
+    });
+  }
+
+  function handleOpenSaveModal(
+    item: ContributionItemDTO,
+    triggerEl: HTMLButtonElement | null,
+  ) {
+    saveTriggerRef.current = triggerEl;
+    setSaveTarget(item);
+  }
+
+  function handleCloseSaveModal() {
+    setSaveTarget(null);
+    saveTriggerRef.current?.focus();
   }
 
   async function handleLoadMore() {
@@ -613,13 +945,22 @@ export function ThreadContributionsList({
             projectPaperId={projectPaperId}
             currentUserId={currentUserId}
             myRole={myRole}
+            onOpenSaveModal={handleOpenSaveModal}
+            onUpvoteChange={handleUpvoteChange}
             onDeleted={handleDeleted}
             onReplied={handleReplied}
           />
         ))}
       </div>
 
-      {loadMoreError ? <Alert variant="error">{loadMoreError}</Alert> : null}
+      {loadMoreError ? (
+        <div
+          role="alert"
+          className="rounded-md border border-crimson-border bg-crimson-tint px-3.5 py-2.5 text-xs text-crimson-ink"
+        >
+          {loadMoreError}
+        </div>
+      ) : null}
 
       {hasMore && nextCursor ? (
         <div className="flex justify-center pt-2">
@@ -634,6 +975,38 @@ export function ThreadContributionsList({
             Load more notes
           </Button>
         </div>
+      ) : null}
+
+      {saveTarget ? (
+        <Suspense fallback={null}>
+          <LazySaveItemModal
+            key={`${saveTarget.id}:${saveTarget.viewerSavedItem?.id ?? "new"}`}
+            isOpen
+            onClose={handleCloseSaveModal}
+            groupId={groupId}
+            projectId={projectId}
+            projectPaperId={projectPaperId}
+            sourceContributionId={saveTarget.id}
+            defaultSummary={saveTarget.body}
+            existingSavedItem={saveTarget.viewerSavedItem}
+            categories={savedCategories}
+            onCategoryCreated={handleCategoryCreated}
+            onSaved={(saved) =>
+              handleSavedItemChange(saveTarget.id, saveTarget.parentId, {
+                id: saved.id,
+                categoryId: saved.categoryId,
+                categoryName: saved.categoryName,
+                title: saved.title,
+                summary: saved.summary,
+                createdAt: saved.createdAt,
+                updatedAt: saved.updatedAt,
+              })
+            }
+            onRemoved={() =>
+              handleSavedItemChange(saveTarget.id, saveTarget.parentId, null)
+            }
+          />
+        </Suspense>
       ) : null}
     </div>
   );

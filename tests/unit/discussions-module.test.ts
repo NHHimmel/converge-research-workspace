@@ -6,29 +6,31 @@ import {
   isWithinThreadEditWindow,
   listPaperThreadsQuerySchema,
   listProjectThreadsQuerySchema,
-  listPromotedCandidatesQuerySchema,
   listThreadContributionsQuerySchema,
   postContributionSchema,
-  promoteContributionSchema,
   softDeleteContributionSchema,
   THREAD_EDIT_WINDOW_MS,
+  toggleUpvoteSchema,
   updateThreadSchema,
   updateThreadTitleSchema,
 } from "@/modules/discussions/schemas";
 import {
   createThread,
-  deletePromotedCandidate,
   editContribution,
   listPaperThreads,
-  listProjectPromotedCandidates,
   listProjectThreads,
   listThreadContributions,
   postContribution,
-  promoteContribution,
   softDeleteContribution,
+  toggleUpvote,
   updateThread,
   type DiscussionsDbClient,
 } from "@/modules/discussions/service";
+import {
+  ensureUserSavedCategories,
+  saveItem,
+  type SavedItemsDbClient,
+} from "@/modules/saved-items/service";
 
 const OWNER_ID = "11111111-1111-4111-8111-111111111111";
 const ADMIN_ID = "22222222-2222-4222-8222-222222222222";
@@ -60,12 +62,19 @@ interface MockDbState {
   project_papers: Record<string, unknown>[];
   discussion_threads: Record<string, unknown>[];
   contributions: Record<string, unknown>[];
+  contribution_upvotes: Record<string, unknown>[];
+  user_saved_categories: Record<string, unknown>[];
   promoted_candidates: Record<string, unknown>[];
   activity_events: Record<string, unknown>[];
   audit_logs: Record<string, unknown>[];
   selectCalls: Array<{ table: string; columns: string }>;
   deleteCalls: Array<{ table: string }>;
   rpcCalls: Array<{ fn: string; params: Record<string, unknown> }>;
+  activeAuthUserId: string | null;
+  onBeforeInsert?: (
+    table: TableName,
+    item: Record<string, unknown>,
+  ) => { code: string; message: string } | null;
 }
 
 function createInitialState(): MockDbState {
@@ -215,12 +224,15 @@ function createInitialState(): MockDbState {
     ],
     discussion_threads: [],
     contributions: [],
+    contribution_upvotes: [],
+    user_saved_categories: [],
     promoted_candidates: [],
     activity_events: [],
     audit_logs: [],
     selectCalls: [],
     deleteCalls: [],
     rpcCalls: [],
+    activeAuthUserId: null,
   };
 }
 
@@ -233,6 +245,8 @@ type TableName =
   | "project_papers"
   | "discussion_threads"
   | "contributions"
+  | "contribution_upvotes"
+  | "user_saved_categories"
   | "promoted_candidates"
   | "activity_events"
   | "audit_logs";
@@ -283,6 +297,7 @@ function createStatefulMockClient(state: MockDbState): DiscussionsDbClient {
   function makeQueryBuilder(table: TableName) {
     let op: "select" | "insert" | "update" | "delete" = "select";
     let selectCols = "*";
+    let selectOpts: { count?: string; head?: boolean } | undefined;
     let payload: Record<string, unknown> | Record<string, unknown>[] | null =
       null;
     const predicates: FilterPredicate[] = [];
@@ -294,6 +309,7 @@ function createStatefulMockClient(state: MockDbState): DiscussionsDbClient {
     const execute = async (): Promise<{
       data: unknown;
       error: unknown;
+      count?: number | null;
     }> => {
       const tableRows = state[table];
 
@@ -306,6 +322,13 @@ function createStatefulMockClient(state: MockDbState): DiscussionsDbClient {
         const insertedRows: Record<string, unknown>[] = [];
 
         for (const item of items) {
+          if (state.onBeforeInsert) {
+            const injectedError = state.onBeforeInsert(table, item);
+            if (injectedError) {
+              return { data: null, error: injectedError };
+            }
+          }
+
           const ts = nextIso();
           const record: Record<string, unknown> = {
             id: item.id ?? globalThis.crypto.randomUUID(),
@@ -313,6 +336,42 @@ function createStatefulMockClient(state: MockDbState): DiscussionsDbClient {
             updated_at: item.updated_at ?? ts,
             ...item,
           };
+
+          if (table === "contribution_upvotes") {
+            const duplicate = state.contribution_upvotes.find(
+              (u) =>
+                u.user_id === record.user_id &&
+                u.contribution_id === record.contribution_id,
+            );
+            if (duplicate) {
+              return {
+                data: null,
+                error: {
+                  code: "23505",
+                  message:
+                    'duplicate key value violates unique constraint "uq_contribution_upvotes_user_contribution"',
+                },
+              };
+            }
+          }
+
+          if (table === "promoted_candidates") {
+            const duplicate = state.promoted_candidates.find(
+              (row) =>
+                row.user_id === record.user_id &&
+                row.source_contribution_id === record.source_contribution_id,
+            );
+            if (duplicate) {
+              return {
+                data: null,
+                error: {
+                  code: "23505",
+                  message:
+                    'duplicate key value violates unique constraint "uq_promoted_candidates_user_source"',
+                },
+              };
+            }
+          }
 
           if (table === "contributions") {
             record.is_edited = item.is_edited ?? false;
@@ -438,21 +497,28 @@ function createStatefulMockClient(state: MockDbState): DiscussionsDbClient {
         rows = rows.slice(0, limitCount);
       }
 
+      const count = selectOpts?.count === "exact" ? rows.length : undefined;
+      if (selectOpts?.head) {
+        return { data: null, count: count ?? null, error: null };
+      }
+
       if (expectSingle) {
         return {
           data: rows[0] ?? null,
+          count,
           error: rows[0] ? null : { code: "PGRST116" },
         };
       }
       if (expectMaybeSingle) {
-        return { data: rows[0] ?? null, error: null };
+        return { data: rows[0] ?? null, count, error: null };
       }
-      return { data: rows, error: null };
+      return { data: rows, count, error: null };
     };
 
     const builder = {
-      select(cols = "*") {
+      select(cols = "*", opts?: { count?: string; head?: boolean }) {
         selectCols = cols;
+        selectOpts = opts;
         return builder;
       },
       insert(data: Record<string, unknown> | Record<string, unknown>[]) {
@@ -550,6 +616,41 @@ function createStatefulMockClient(state: MockDbState): DiscussionsDbClient {
           };
         });
         return { data: rows, error: null };
+      }
+      if (fn === "ensure_default_saved_categories") {
+        const uid = state.activeAuthUserId;
+        if (!uid) {
+          return {
+            data: null,
+            error: { code: "42501", message: "Authentication required" },
+          };
+        }
+        const existing = state.user_saved_categories.filter(
+          (c) => c.user_id === uid,
+        );
+        if (existing.length === 0) {
+          const starters = [
+            { name: "Research Gap", sort_order: 10 },
+            { name: "Key Idea", sort_order: 20 },
+            { name: "Methodology", sort_order: 30 },
+          ];
+          for (const starter of starters) {
+            const ts = nextIso();
+            state.user_saved_categories.push({
+              id: globalThis.crypto.randomUUID(),
+              user_id: uid,
+              name: starter.name,
+              is_default: true,
+              sort_order: starter.sort_order,
+              created_at: ts,
+              updated_at: ts,
+            });
+          }
+        }
+        const own = state.user_saved_categories
+          .filter((c) => c.user_id === uid)
+          .map((c) => ({ ...c }));
+        return { data: own, error: null };
       }
       return { data: null, error: { message: `Unknown RPC ${fn}` } };
     },
@@ -678,12 +779,32 @@ describe("discussions module schemas", () => {
     ).toBe(true);
 
     expect(
-      promoteContributionSchema.safeParse({
-        candidateType: "research_gap",
-        title: "  Adaptive election timeouts  ",
-        summary: "  Static timeouts degrade under asymmetric packet loss. ",
+      toggleUpvoteSchema.safeParse({
+        groupId: GROUP_1_ID,
+        projectId: PROJECT_1_ID,
+        contributionId: PAPER_1_ID,
       }).success,
     ).toBe(true);
+    expect(
+      toggleUpvoteSchema.safeParse({
+        groupId: "",
+        projectId: PROJECT_1_ID,
+        contributionId: PAPER_1_ID,
+      }),
+    ).toMatchObject({
+      success: true,
+      data: {
+        groupId: undefined,
+        projectId: PROJECT_1_ID,
+        contributionId: PAPER_1_ID,
+      },
+    });
+    expect(
+      toggleUpvoteSchema.safeParse({
+        projectId: "not-a-uuid",
+        contributionId: PAPER_1_ID,
+      }).success,
+    ).toBe(false);
 
     expect(
       listPaperThreadsQuerySchema.safeParse({ limit: 51 }).success,
@@ -695,11 +816,6 @@ describe("discussions module schemas", () => {
       listThreadContributionsQuerySchema.safeParse({
         type: "",
         epistemic: "evidence",
-      }).success,
-    ).toBe(true);
-    expect(
-      listPromotedCandidatesQuerySchema.safeParse({
-        candidateType: "research_idea",
       }).success,
     ).toBe(true);
   });
@@ -862,19 +978,27 @@ describe("discussions service - PO-03 threads, pagination & contributions", () =
       db,
     );
 
-    // Promote reply0a so promotions hydrate in O(1) too
-    const promo = await promoteContribution(
-      PROJECT_1_ID,
-      reply0a.id,
+    // Save reply0a privately for OWNER_ID and upvote from OWNER_ID + MEMBER_A_ID
+    state.activeAuthUserId = OWNER_ID;
+    const ownerCategories = await ensureUserSavedCategories(
       OWNER_ID,
-      GROUP_1_ID,
+      db as unknown as SavedItemsDbClient,
+    );
+    const keyIdeaCat = ownerCategories.find((c) => c.name === "Key Idea")!;
+    const ownerSaved = await saveItem(
+      OWNER_ID,
       {
-        candidateType: "research_idea",
+        projectId: PROJECT_1_ID,
+        groupId: GROUP_1_ID,
+        sourceContributionId: reply0a.id,
+        categoryId: keyIdeaCat.id,
         title: "Follow-up idea",
         summary: "Test adaptive heartbeats",
       },
-      db,
+      db as unknown as SavedItemsDbClient,
     );
+    await toggleUpvote(PROJECT_1_ID, reply0a.id, OWNER_ID, GROUP_1_ID, db);
+    await toggleUpvote(PROJECT_1_ID, reply0a.id, MEMBER_A_ID, GROUP_1_ID, db);
 
     // Measure queries for listThreadContributions -> must be O(1) (no N+1)
     const selectCountBefore = state.selectCalls.length;
@@ -887,8 +1011,8 @@ describe("discussions service - PO-03 threads, pagination & contributions", () =
       db,
     );
     const selectCountDuringPage1 = state.selectCalls.length - selectCountBefore;
-    // authz (projects + group_members) + thread check + roots + replies + promotions = 6 selects max
-    expect(selectCountDuringPage1).toBeLessThanOrEqual(6);
+    // authz (projects + group_members) + thread check + roots + replies + upvotes + viewer saved items = 7 selects max (8 with categories)
+    expect(selectCountDuringPage1).toBeLessThanOrEqual(8);
 
     // ASC ordering on root contributions
     expect(page1.items.map((c) => c.id)).toEqual(
@@ -905,9 +1029,27 @@ describe("discussions service - PO-03 threads, pagination & contributions", () =
       reply0a.id,
       reply0b.id,
     ]);
-    expect(page1.items[0]!.replies[0]!.promotions).toEqual([
-      { id: promo.id, candidateType: "research_idea", title: "Follow-up idea" },
-    ]);
+    // MEMBER_A_ID sees upvoteCount=2 and viewerHasUpvoted=true, but NEVER sees OWNER_ID's private saved item
+    expect(page1.items[0]!.replies[0]!.upvoteCount).toBe(2);
+    expect(page1.items[0]!.replies[0]!.viewerHasUpvoted).toBe(true);
+    expect(page1.items[0]!.replies[0]!.viewerSavedItem).toBeNull();
+
+    // OWNER_ID sees their own private viewerSavedItem hydrated in O(1)
+    const ownerPage1 = await listThreadContributions(
+      PROJECT_1_ID,
+      thread.id,
+      OWNER_ID,
+      GROUP_1_ID,
+      { limit: 4 },
+      db,
+    );
+    expect(ownerPage1.items[0]!.replies[0]!.viewerSavedItem).toMatchObject({
+      id: ownerSaved.id,
+      categoryId: keyIdeaCat.id,
+      categoryName: "Key Idea",
+      title: "Follow-up idea",
+      summary: "Test adaptive heartbeats",
+    });
 
     const page2 = await listThreadContributions(
       PROJECT_1_ID,
@@ -1592,8 +1734,8 @@ describe("discussions service - PO-08 moderation, edit, soft-delete, audit_logs"
   });
 });
 
-describe("discussions service - PO-04 promoted candidates & provenance", () => {
-  it("promotes contributions with provenance, paginates DESC, filters by candidateType, and enforces delete permissions", async () => {
+describe("discussions service - comment upvotes toggle, uniqueness & authorization", () => {
+  it("toggles upvote ON/OFF accurately, aggregates multi-user counts, and hydrates viewerHasUpvoted", async () => {
     const state = createInitialState();
     const db = createStatefulMockClient(state);
 
@@ -1606,7 +1748,7 @@ describe("discussions service - PO-04 promoted candidates & provenance", () => {
       db,
     );
 
-    const c1 = await postContribution(
+    const root = await postContribution(
       PROJECT_1_ID,
       thread.id,
       MEMBER_A_ID,
@@ -1616,18 +1758,17 @@ describe("discussions service - PO-04 promoted candidates & provenance", () => {
         epistemicRole: "hypothesis",
         body: "Leader election stalls under asymmetric links",
         pageNumber: 12,
-        sectionLabel: "6.3",
-        figureOrTableLabel: "Fig. 9",
       },
       db,
     );
 
-    const c2 = await postContribution(
+    const reply = await postContribution(
       PROJECT_1_ID,
       thread.id,
       MEMBER_B_ID,
       GROUP_1_ID,
       {
+        parentId: root.id,
         contributionType: "insight",
         epistemicRole: "interpretation",
         body: "Pre-vote extension prevents disruptive terms",
@@ -1635,118 +1776,252 @@ describe("discussions service - PO-04 promoted candidates & provenance", () => {
       db,
     );
 
-    const p1 = await promoteContribution(
+    // Initially 0 upvotes
+    expect(root.upvoteCount).toBe(0);
+    expect(root.viewerHasUpvoted).toBe(false);
+
+    // Toggle ON -> { upvoted: true, upvoteCount: 1 }
+    const firstOn = await toggleUpvote(
       PROJECT_1_ID,
-      c1.id,
-      MEMBER_B_ID,
+      root.id,
+      MEMBER_A_ID,
       GROUP_1_ID,
-      {
-        candidateType: "research_gap",
-        title: "Asymmetric link election storms",
-        summary: "Paper does not evaluate partial network partitions.",
-      },
       db,
     );
-
-    expect(p1.threadId).toBe(thread.id);
-    expect(p1.threadTitle).toBe("Consensus Bottlenecks");
-    expect(p1.projectPaperId).toBe(PP_1_ID);
-    expect(p1.paperTitle).toContain("Raft");
-    expect(p1.sourceAuthorDisplayName).toBe("Alice Turing");
-    expect(p1.sourceContributionType).toBe("research_gap_candidate");
-    expect(p1.sourceEpistemicRole).toBe("hypothesis");
-    expect(p1.sourceAnchor).toEqual({
-      pageNumber: 12,
-      sectionLabel: "6.3",
-      figureOrTableLabel: "Fig. 9",
+    expect(firstOn).toMatchObject({
+      upvoted: true,
+      upvoteCount: 1,
+      contributionId: root.id,
+      groupId: GROUP_1_ID,
+      projectId: PROJECT_1_ID,
+      projectPaperId: PP_1_ID,
+      threadId: thread.id,
     });
 
-    const p2 = await promoteContribution(
+    // Toggle OFF -> { upvoted: false, upvoteCount: 0 }
+    const firstOff = await toggleUpvote(
       PROJECT_1_ID,
-      c2.id,
+      root.id,
+      MEMBER_A_ID,
+      GROUP_1_ID,
+      db,
+    );
+    expect(firstOff).toMatchObject({
+      upvoted: false,
+      upvoteCount: 0,
+      contributionId: root.id,
+    });
+
+    // Multi-user upvotes on root (MEMBER_A + MEMBER_B + OWNER) and reply (MEMBER_B)
+    await toggleUpvote(PROJECT_1_ID, root.id, MEMBER_A_ID, GROUP_1_ID, db);
+    await toggleUpvote(PROJECT_1_ID, root.id, MEMBER_B_ID, GROUP_1_ID, db);
+    const thirdOn = await toggleUpvote(
+      PROJECT_1_ID,
+      root.id,
       OWNER_ID,
       GROUP_1_ID,
-      {
-        candidateType: "research_idea",
-        title: "Quorum-aware pre-vote",
-        summary: "Test weighted pre-vote quorum probes.",
-      },
       db,
     );
+    expect(thirdOn).toMatchObject({ upvoted: true, upvoteCount: 3 });
 
-    // DESC pagination
-    const page1 = await listProjectPromotedCandidates(
+    const replyOn = await toggleUpvote(
       PROJECT_1_ID,
-      MEMBER_A_ID,
+      reply.id,
+      MEMBER_B_ID,
       GROUP_1_ID,
-      { limit: 1 },
       db,
     );
-    expect(page1.items.map((c) => c.id)).toEqual([p2.id]);
-    expect(page1.hasMore).toBe(true);
+    expect(replyOn).toMatchObject({ upvoted: true, upvoteCount: 1 });
 
-    const page2 = await listProjectPromotedCandidates(
+    // Hydration for MEMBER_B (upvoted both root and reply)
+    const listAsB = await listThreadContributions(
       PROJECT_1_ID,
-      MEMBER_A_ID,
-      GROUP_1_ID,
-      { limit: 1, cursor: page1.nextCursor! },
-      db,
-    );
-    expect(page2.items.map((c) => c.id)).toEqual([p1.id]);
-    expect(page2.hasMore).toBe(false);
-
-    // Filter by candidateType
-    const gapsOnly = await listProjectPromotedCandidates(
-      PROJECT_1_ID,
-      MEMBER_A_ID,
-      GROUP_1_ID,
-      { candidateType: "research_gap" },
-      db,
-    );
-    expect(gapsOnly.items.map((c) => c.id)).toEqual([p1.id]);
-
-    // Reject promoting a soft-deleted contribution
-    await softDeleteContribution(
-      PROJECT_1_ID,
-      c2.id,
+      thread.id,
       MEMBER_B_ID,
       GROUP_1_ID,
       {},
       db,
     );
-    await expectAppError(
-      promoteContribution(
-        PROJECT_1_ID,
-        c2.id,
-        OWNER_ID,
-        GROUP_1_ID,
-        {
-          candidateType: "research_idea",
-          title: "Cannot promote deleted",
-          summary: "Should fail",
-        },
-        db,
-      ),
-      "CONFLICT",
-      409,
-    );
+    expect(listAsB.items[0]!.upvoteCount).toBe(3);
+    expect(listAsB.items[0]!.viewerHasUpvoted).toBe(true);
+    expect(listAsB.items[0]!.replies[0]!.upvoteCount).toBe(1);
+    expect(listAsB.items[0]!.replies[0]!.viewerHasUpvoted).toBe(true);
 
-    // Reject peer member deleting another member's promoted candidate
-    await expectAppError(
-      deletePromotedCandidate(PROJECT_1_ID, p1.id, MEMBER_A_ID, GROUP_1_ID, db),
-      "FORBIDDEN",
-      403,
-    );
-
-    // Creator or Admin/Owner can delete promoted candidate
-    const delRes = await deletePromotedCandidate(
+    // Hydration for ADMIN_ID (upvoted neither)
+    const listAsAdmin = await listThreadContributions(
       PROJECT_1_ID,
-      p1.id,
+      thread.id,
+      ADMIN_ID,
+      GROUP_1_ID,
+      {},
+      db,
+    );
+    expect(listAsAdmin.items[0]!.upvoteCount).toBe(3);
+    expect(listAsAdmin.items[0]!.viewerHasUpvoted).toBe(false);
+    expect(listAsAdmin.items[0]!.replies[0]!.upvoteCount).toBe(1);
+    expect(listAsAdmin.items[0]!.replies[0]!.viewerHasUpvoted).toBe(false);
+
+    // One user removes their upvote -> count decrements from 3 to 2
+    const ownerOff = await toggleUpvote(
+      PROJECT_1_ID,
+      root.id,
+      OWNER_ID,
+      GROUP_1_ID,
+      db,
+    );
+    expect(ownerOff).toMatchObject({ upvoted: false, upvoteCount: 2 });
+  });
+
+  it("recovers gracefully from concurrent duplicate insert (23505) without crashing or duplicating", async () => {
+    const state = createInitialState();
+    const db = createStatefulMockClient(state);
+
+    const thread = await createThread(
+      PROJECT_1_ID,
+      PP_1_ID,
+      OWNER_ID,
+      GROUP_1_ID,
+      { title: "Concurrency Thread" },
+      db,
+    );
+    const contrib = await postContribution(
+      PROJECT_1_ID,
+      thread.id,
+      MEMBER_A_ID,
+      GROUP_1_ID,
+      {
+        contributionType: "observation",
+        epistemicRole: "evidence",
+        body: "Concurrent upvote target",
+      },
+      db,
+    );
+
+    // Simulate a race where the initial lookup saw no row, another request inserted
+    // the upvote right before our insert, and Postgres returned 23505.
+    state.onBeforeInsert = (table, item) => {
+      if (
+        table === "contribution_upvotes" &&
+        item.user_id === MEMBER_B_ID &&
+        item.contribution_id === contrib.id
+      ) {
+        state.contribution_upvotes.push({
+          id: globalThis.crypto.randomUUID(),
+          contribution_id: contrib.id,
+          user_id: MEMBER_B_ID,
+          created_at: new Date().toISOString(),
+        });
+        state.onBeforeInsert = undefined;
+        return {
+          code: "23505",
+          message:
+            'duplicate key value violates unique constraint "uq_contribution_upvotes_user_contribution"',
+        };
+      }
+      return null;
+    };
+
+    const recovered = await toggleUpvote(
+      PROJECT_1_ID,
+      contrib.id,
       MEMBER_B_ID,
       GROUP_1_ID,
       db,
     );
-    expect(delRes.deleted).toBe(true);
+    expect(recovered).toMatchObject({
+      upvoted: true,
+      upvoteCount: 1,
+      contributionId: contrib.id,
+    });
+    expect(
+      state.contribution_upvotes.filter(
+        (u) => u.contribution_id === contrib.id && u.user_id === MEMBER_B_ID,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("rejects upvotes from non-members, removed members, cross-project attempts, and on soft-deleted comments", async () => {
+    const state = createInitialState();
+    const db = createStatefulMockClient(state);
+
+    const thread = await createThread(
+      PROJECT_1_ID,
+      PP_1_ID,
+      OWNER_ID,
+      GROUP_1_ID,
+      { title: "Authz Upvote Thread" },
+      db,
+    );
+    const contrib = await postContribution(
+      PROJECT_1_ID,
+      thread.id,
+      MEMBER_A_ID,
+      GROUP_1_ID,
+      {
+        contributionType: "question",
+        epistemicRole: "hypothesis",
+        body: "Active comment",
+      },
+      db,
+    );
+    const deletedContrib = await postContribution(
+      PROJECT_1_ID,
+      thread.id,
+      MEMBER_A_ID,
+      GROUP_1_ID,
+      {
+        contributionType: "observation",
+        epistemicRole: "evidence",
+        body: "Will be soft-deleted",
+      },
+      db,
+    );
+    await softDeleteContribution(
+      PROJECT_1_ID,
+      deletedContrib.id,
+      MEMBER_A_ID,
+      GROUP_1_ID,
+      {},
+      db,
+    );
+
+    // Non-member rejected with 404 NOT_FOUND
+    await expectAppError(
+      toggleUpvote(PROJECT_1_ID, contrib.id, OUTSIDER_ID, GROUP_1_ID, db),
+      "NOT_FOUND",
+      404,
+    );
+
+    // Mismatched groupId rejected with 404 NOT_FOUND
+    await expectAppError(
+      toggleUpvote(PROJECT_1_ID, contrib.id, MEMBER_A_ID, GROUP_2_ID, db),
+      "NOT_FOUND",
+      404,
+    );
+
+    // Soft-deleted contribution rejected with 409 CONFLICT
+    await expectAppError(
+      toggleUpvote(
+        PROJECT_1_ID,
+        deletedContrib.id,
+        MEMBER_B_ID,
+        GROUP_1_ID,
+        db,
+      ),
+      "CONFLICT",
+      409,
+      "Deleted contributions cannot be upvoted",
+    );
+
+    // Removed member immediately loses upvote permission
+    state.group_members = state.group_members.filter(
+      (gm) => !(gm.group_id === GROUP_1_ID && gm.user_id === MEMBER_B_ID),
+    );
+    await expectAppError(
+      toggleUpvote(PROJECT_1_ID, contrib.id, MEMBER_B_ID, GROUP_1_ID, db),
+      "NOT_FOUND",
+      404,
+    );
   });
 });
 
@@ -1772,18 +2047,6 @@ describe("discussions service - security, IDOR 404s, and peer profile privacy", 
         contributionType: "question",
         epistemicRole: "hypothesis",
         body: "Outsider secret question",
-      },
-      db,
-    );
-    const otherPromo = await promoteContribution(
-      PROJECT_2_ID,
-      otherContrib.id,
-      OUTSIDER_ID,
-      GROUP_2_ID,
-      {
-        candidateType: "research_gap",
-        title: "Outsider gap",
-        summary: "Secret summary",
       },
       db,
     );
@@ -1832,18 +2095,7 @@ describe("discussions service - security, IDOR 404s, and peer profile privacy", 
 
     // Cross-project contributionId in Project 1 -> 404
     await expectAppError(
-      promoteContribution(
-        PROJECT_1_ID,
-        otherContrib.id,
-        OWNER_ID,
-        GROUP_1_ID,
-        {
-          candidateType: "research_gap",
-          title: "Cross-project promote",
-          summary: "Should fail",
-        },
-        db,
-      ),
+      toggleUpvote(PROJECT_1_ID, otherContrib.id, OWNER_ID, GROUP_1_ID, db),
       "NOT_FOUND",
       404,
     );
@@ -1870,19 +2122,6 @@ describe("discussions service - security, IDOR 404s, and peer profile privacy", 
         OWNER_ID,
         GROUP_1_ID,
         {},
-        db,
-      ),
-      "NOT_FOUND",
-      404,
-    );
-
-    // Cross-project candidateId -> 404
-    await expectAppError(
-      deletePromotedCandidate(
-        PROJECT_1_ID,
-        otherPromo.id,
-        OWNER_ID,
-        GROUP_1_ID,
         db,
       ),
       "NOT_FOUND",

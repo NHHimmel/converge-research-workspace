@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import type {
-  CandidateType,
   ContributionType,
   EpistemicRole,
 } from "@/lib/validation/primitives";
@@ -77,16 +76,6 @@ const EPISTEMIC_ROLE_CLASSES: Record<EpistemicRole, string> = {
   evidence: "border-emerald-300 bg-emerald-50 text-emerald-950",
   interpretation: "border-crimson-border bg-crimson-tint text-crimson-ink",
   hypothesis: "border-amber-300 bg-amber-50 text-amber-950",
-};
-
-export const CANDIDATE_TYPE_LABELS: Record<CandidateType, string> = {
-  research_gap: "Research Gap",
-  research_idea: "Research Idea",
-};
-
-const CANDIDATE_TYPE_VARIANTS: Record<CandidateType, BadgeVariant> = {
-  research_gap: "warning",
-  research_idea: "success",
 };
 
 function ContributionTypeIcon({ type }: { type: ContributionType }): ReactNode {
@@ -191,35 +180,6 @@ function EpistemicRoleIcon({ role }: { role: EpistemicRole }): ReactNode {
   }
 }
 
-function CandidateTypeIcon({ type }: { type: CandidateType }): ReactNode {
-  const common = {
-    className: "h-3 w-3",
-    viewBox: "0 0 16 16",
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: "1.5",
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
-    "aria-hidden": true as const,
-  };
-
-  if (type === "research_gap") {
-    return (
-      <svg {...common}>
-        <circle cx="8" cy="8" r="5.5" />
-        <path d="M8 5.2v5.6M5.2 8h5.6" />
-      </svg>
-    );
-  }
-
-  return (
-    <svg {...common}>
-      <path d="M8 2a4 4 0 0 0-2.5 7.1c.4.3.7.8.7 1.4v.5h3.6v-.5c0-.6.3-1.1.7-1.4A4 4 0 0 0 8 2Z" />
-      <path d="M6.5 13h3" />
-    </svg>
-  );
-}
-
 export function ContributionTypeBadge({ type }: { type: ContributionType }) {
   return (
     <Badge
@@ -239,17 +199,6 @@ export function EpistemicRoleBadge({ role }: { role: EpistemicRole }) {
       icon={<EpistemicRoleIcon role={role} />}
     >
       {EPISTEMIC_ROLE_LABELS[role]}
-    </Badge>
-  );
-}
-
-export function CandidateTypeBadge({ type }: { type: CandidateType }) {
-  return (
-    <Badge
-      variant={CANDIDATE_TYPE_VARIANTS[type]}
-      icon={<CandidateTypeIcon type={type} />}
-    >
-      {CANDIDATE_TYPE_LABELS[type]}
     </Badge>
   );
 }

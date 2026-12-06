@@ -1,7 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useId, useRef, useState } from "react";
+import {
+  useActionState,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,18 +19,16 @@ import {
 } from "@/components/ui/field";
 import { SubmitButton } from "@/components/ui/submit-button";
 import type {
-  CandidateType,
   ContributionType,
   EpistemicRole,
 } from "@/lib/validation/primitives";
 import {
   editContributionAction,
-  promoteContributionAction,
+  softDeleteContributionAction,
 } from "@/modules/discussions/actions";
 import type {
   ContributionItemDTO,
   DiscussionActionResult,
-  PromotedCandidateDTO,
 } from "@/modules/discussions/types";
 import {
   CONTRIBUTION_TYPE_OPTIONS,
@@ -250,143 +255,184 @@ export function EditContributionForm({
   );
 }
 
-export interface PromoteContributionFormProps {
-  item: ContributionItemDTO;
+export interface DeleteContributionDialogProps {
+  isOpen: boolean;
+  onClose: () => void;
   groupId: string;
   projectId: string;
-  onCancel: () => void;
-  onSuccess: () => void;
+  projectPaperId: string;
+  contributionId: string;
+  parentId: string | null;
+  isModeratingPeer: boolean;
+  onDeleted?: (contributionId: string, parentId: string | null) => void;
 }
 
-export function PromoteContributionForm({
-  item,
+export function DeleteContributionDialog({
+  isOpen,
+  onClose,
   groupId,
   projectId,
-  onCancel,
-  onSuccess,
-}: PromoteContributionFormProps) {
+  projectPaperId,
+  contributionId,
+  parentId,
+  isModeratingPeer,
+  onDeleted,
+}: DeleteContributionDialogProps) {
   const router = useRouter();
-  const idPrefix = useId();
-  const defaultType: CandidateType =
-    item.contributionType === "research_gap_candidate" ||
-    item.contributionType === "limitation"
-      ? "research_gap"
-      : "research_idea";
-
-  const [candidateType, setCandidateType] = useState<CandidateType>(defaultType);
-  const [title, setTitle] = useState("");
-  const [summary, setSummary] = useState(
-    item.body.length > 300 ? `${item.body.slice(0, 297)}...` : item.body,
-  );
-  const handledIdRef = useRef<string | null>(null);
-
-  const [actionState, formAction] = useActionState<
-    DiscussionActionResult<PromotedCandidateDTO> | null,
-    FormData
-  >(promoteContributionAction, null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
+  const reasonId = useId();
+  const [reason, setReason] = useState("");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
-    if (
-      actionState?.ok &&
-      actionState.data?.id &&
-      handledIdRef.current !== actionState.data.id
-    ) {
-      handledIdRef.current = actionState.data.id;
-      onSuccess();
-      router.refresh();
+    const dialog = dialogRef.current;
+    if (!dialog) {
+      return;
     }
-  }, [actionState, onSuccess, router]);
+    if (isOpen) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [isOpen]);
 
-  const fieldErrors =
-    actionState && !actionState.ok ? actionState.fieldErrors : undefined;
+  function handleBackdropClick(event: MouseEvent<HTMLDialogElement>) {
+    if (event.target === dialogRef.current && !isDeleting) {
+      onClose();
+    }
+  }
+
+  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
+    event.preventDefault();
+    if (!isDeleting) {
+      onClose();
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (isDeleting) {
+      return;
+    }
+    setIsDeleting(true);
+    setErrorMessage(null);
+    try {
+      const formData = new FormData();
+      formData.set("groupId", groupId);
+      formData.set("projectId", projectId);
+      formData.set("projectPaperId", projectPaperId);
+      formData.set("contributionId", contributionId);
+      if (isModeratingPeer && reason.trim().length > 0) {
+        formData.set("reason", reason.trim());
+      }
+
+      const result = await softDeleteContributionAction(formData);
+      if (!result.ok) {
+        setErrorMessage(
+          result.error || "Unable to delete this note right now.",
+        );
+        return;
+      }
+
+      onClose();
+      onDeleted?.(contributionId, parentId);
+      router.refresh();
+    } catch {
+      setErrorMessage("Unable to delete this note right now. Please try again.");
+    } finally {
+      setIsDeleting(false);
+    }
+  }
 
   return (
-    <form
-      action={formAction}
-      className="mt-3 space-y-3 rounded-md border border-border bg-canvas p-3.5"
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      onCancel={handleCancel}
+      onClick={handleBackdropClick}
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-border bg-canvas p-0 text-ink shadow-lg backdrop:bg-ink/45"
     >
-      <input type="hidden" name="groupId" value={groupId} />
-      <input type="hidden" name="projectId" value={projectId} />
-      <input type="hidden" name="contributionId" value={item.id} />
+      <div className="space-y-4 p-6">
+        <div>
+          <h2
+            id={titleId}
+            className="font-serif text-lg font-semibold leading-snug text-ink"
+          >
+            Delete note?
+          </h2>
+          <p
+            id={descriptionId}
+            className="mt-2 text-sm leading-relaxed text-muted"
+          >
+            {isModeratingPeer
+              ? "Removes this note's content while keeping any replies."
+              : "Removes your note's content while keeping any replies."}
+          </p>
+        </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-semibold text-ink">
-          Save to Research Gaps &amp; Ideas
-        </p>
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-          Cancel
-        </Button>
+        {isModeratingPeer ? (
+          <div className="space-y-2.5">
+            <div className="rounded-md border border-crimson-border bg-crimson-tint px-3 py-2 text-xs text-crimson-ink">
+              Moderator deletion: this action is recorded in the group audit log.
+            </div>
+            <div className="space-y-1">
+              <label
+                htmlFor={reasonId}
+                className="block text-xs font-medium text-muted"
+              >
+                Moderation reason (optional)
+              </label>
+              <textarea
+                id={reasonId}
+                name="reason"
+                rows={2}
+                maxLength={500}
+                value={reason}
+                disabled={isDeleting}
+                onChange={(event) => setReason(event.target.value)}
+                placeholder="Optional note for the audit log..."
+                className="block w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:border-crimson focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-crimson"
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {errorMessage ? (
+          <div
+            role="alert"
+            className="rounded-md border border-crimson-border bg-crimson-tint px-3 py-2 text-xs text-crimson-ink"
+          >
+            {errorMessage}
+          </div>
+        ) : null}
+
+        <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={isDeleting}
+            onClick={onClose}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            isLoading={isDeleting}
+            loadingLabel="Deleting..."
+            onClick={() => void handleConfirmDelete()}
+          >
+            Delete note
+          </Button>
+        </div>
       </div>
-
-      {actionState && !actionState.ok ? (
-        <Alert variant="error">{actionState.error}</Alert>
-      ) : null}
-
-      <FormField
-        htmlFor={`${idPrefix}-cand-type`}
-        label="Category"
-        required
-        error={fieldErrors?.candidateType}
-      >
-        <Select
-          id={`${idPrefix}-cand-type`}
-          name="candidateType"
-          value={candidateType}
-          onChange={(event) =>
-            setCandidateType(event.target.value as CandidateType)
-          }
-          hasError={Boolean(fieldErrors?.candidateType)}
-        >
-          <option value="research_gap">Research Gap</option>
-          <option value="research_idea">Research Idea</option>
-        </Select>
-      </FormField>
-
-      <FormField
-        htmlFor={`${idPrefix}-cand-title`}
-        label="Title"
-        required
-        error={fieldErrors?.title}
-      >
-        <Input
-          id={`${idPrefix}-cand-title`}
-          name="title"
-          type="text"
-          required
-          maxLength={200}
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder="Concise gap or idea headline"
-          hasError={Boolean(fieldErrors?.title)}
-        />
-      </FormField>
-
-      <FormField
-        htmlFor={`${idPrefix}-cand-summary`}
-        label="Summary"
-        required
-        error={fieldErrors?.summary}
-      >
-        <Textarea
-          id={`${idPrefix}-cand-summary`}
-          name="summary"
-          required
-          maxLength={2000}
-          rows={3}
-          value={summary}
-          onChange={(event) => setSummary(event.target.value)}
-          hasError={Boolean(fieldErrors?.summary)}
-        />
-      </FormField>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <SubmitButton variant="primary" size="sm" pendingLabel="Saving...">
-          Save
-        </SubmitButton>
-        <Button type="button" variant="secondary" size="sm" onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+    </dialog>
   );
 }

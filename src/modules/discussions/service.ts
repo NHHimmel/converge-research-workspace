@@ -21,12 +21,10 @@ import { logger } from "@/lib/logging/logger";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
-  candidateTypeSchema,
   contributionTypeSchema,
   epistemicRoleSchema,
   formatZodErrors,
   uuidSchema,
-  type CandidateType,
   type ContributionType,
   type EpistemicRole,
 } from "@/lib/validation/primitives";
@@ -36,10 +34,8 @@ import {
   isWithinThreadEditWindow,
   listPaperThreadsQuerySchema,
   listProjectThreadsQuerySchema,
-  listPromotedCandidatesQuerySchema,
   listThreadContributionsQuerySchema,
   postContributionSchema,
-  promoteContributionSchema,
   softDeleteContributionSchema,
   THREAD_EDIT_WINDOW_MS,
   updateThreadSchema,
@@ -47,27 +43,28 @@ import {
   type EditContributionInput,
   type ListPaperThreadsQuery,
   type ListProjectThreadsQuery,
-  type ListPromotedCandidatesQuery,
   type ListThreadContributionsQuery,
   type PostContributionInput,
-  type PromoteContributionInput,
   type SoftDeleteContributionInput,
   type UpdateThreadInput,
 } from "@/modules/discussions/schemas";
 import type {
   ContributionItemDTO,
-  ContributionPromotionSummaryDTO,
-  DeletePromotedCandidateResult,
+  ContributionSavedItemDTO,
   DiscussionAuthorDTO,
   ProjectThreadListItemDTO,
-  PromotedCandidateDTO,
   RootContributionDTO,
   ThreadListItemDTO,
+  ToggleUpvoteResult,
 } from "@/modules/discussions/types";
 import {
   createNotificationsForEvent,
   type NotificationsDbClient,
 } from "@/modules/notifications/service";
+import {
+  fetchViewerSavedItemsByContributionIds,
+  type SavedItemsDbClient,
+} from "@/modules/saved-items/service";
 
 export type DiscussionsDbClient = ReturnType<typeof createAdminSupabaseClient>;
 
@@ -81,9 +78,6 @@ const THREAD_SELECT =
 
 const CONTRIBUTION_SELECT =
   "id, thread_id, parent_id, author_id, contribution_type, epistemic_role, body, page_number, section_label, figure_or_table_label, passage_quote, is_edited, edited_at, deleted_at, created_at";
-
-const PROMOTED_CANDIDATE_SELECT =
-  "id, project_id, source_contribution_id, created_by_user_id, candidate_type, title, summary, created_at, updated_at";
 
 function assertValidUuidOrNotFound(id: string, entityLabel: string): string {
   const parsed = uuidSchema.safeParse(id);
@@ -176,11 +170,6 @@ function parseContributionType(raw: unknown): ContributionType {
 function parseEpistemicRole(raw: unknown): EpistemicRole {
   const parsed = epistemicRoleSchema.safeParse(raw);
   return parsed.success ? parsed.data : "interpretation";
-}
-
-function parseCandidateType(raw: unknown): CandidateType {
-  const parsed = candidateTypeSchema.safeParse(raw);
-  return parsed.success ? parsed.data : "research_gap";
 }
 
 async function fetchGroupPeerAuthorMap(
@@ -285,47 +274,49 @@ async function fetchThreadContributionStats(
   return statsMap;
 }
 
-async function fetchPromotionsByContributionIds(
+interface ContributionUpvoteStats {
+  upvoteCount: number;
+  viewerHasUpvoted: boolean;
+}
+
+async function fetchUpvotesByContributionIds(
   db: DiscussionsDbClient,
-  projectId: string,
+  viewerUserId: string,
   contributionIds: string[],
-): Promise<Map<string, ContributionPromotionSummaryDTO[]>> {
-  const promotionsMap = new Map<string, ContributionPromotionSummaryDTO[]>();
+): Promise<Map<string, ContributionUpvoteStats>> {
+  const upvotesMap = new Map<string, ContributionUpvoteStats>();
   if (contributionIds.length === 0) {
-    return promotionsMap;
+    return upvotesMap;
   }
 
   const { data, error } = await db
-    .from("promoted_candidates")
-    .select("id, source_contribution_id, candidate_type, title")
-    .eq("project_id", projectId)
-    .in("source_contribution_id", contributionIds)
-    .order("created_at", { ascending: true })
-    .order("id", { ascending: true });
+    .from("contribution_upvotes")
+    .select("contribution_id, user_id")
+    .in("contribution_id", contributionIds);
 
   if (error) {
-    throw internalError("Failed to load contribution promotions");
+    throw internalError("Failed to load contribution upvotes");
   }
 
   for (const raw of data ?? []) {
     const rec = asRecord(raw);
-    const sourceId =
-      typeof rec.source_contribution_id === "string"
-        ? rec.source_contribution_id
-        : null;
-    if (!sourceId) {
+    const contribId =
+      typeof rec.contribution_id === "string" ? rec.contribution_id : null;
+    if (!contribId) {
       continue;
     }
-    const list = promotionsMap.get(sourceId) ?? [];
-    list.push({
-      id: String(rec.id),
-      candidateType: parseCandidateType(rec.candidate_type),
-      title: String(rec.title ?? ""),
-    });
-    promotionsMap.set(sourceId, list);
+    const existing = upvotesMap.get(contribId) ?? {
+      upvoteCount: 0,
+      viewerHasUpvoted: false,
+    };
+    existing.upvoteCount += 1;
+    if (typeof rec.user_id === "string" && rec.user_id === viewerUserId) {
+      existing.viewerHasUpvoted = true;
+    }
+    upvotesMap.set(contribId, existing);
   }
 
-  return promotionsMap;
+  return upvotesMap;
 }
 
 function mapThreadRow(
@@ -350,11 +341,13 @@ function mapThreadRow(
 function mapContributionRow(
   row: Record<string, unknown>,
   authorMap: Map<string, DiscussionAuthorDTO>,
-  promotionsMap: Map<string, ContributionPromotionSummaryDTO[]>,
+  upvotesMap: Map<string, ContributionUpvoteStats>,
+  savedItemsMap: Map<string, ContributionSavedItemDTO>,
 ): ContributionItemDTO {
   const id = String(row.id);
   const deletedAt = typeof row.deleted_at === "string" ? row.deleted_at : null;
   const isDeleted = deletedAt !== null;
+  const upvoteStats = upvotesMap.get(id);
 
   return {
     id,
@@ -388,7 +381,9 @@ function mapContributionRow(
     isDeleted,
     deletedAt,
     createdAt: String(row.created_at),
-    promotions: promotionsMap.get(id) ?? [],
+    upvoteCount: upvoteStats?.upvoteCount ?? 0,
+    viewerHasUpvoted: upvoteStats?.viewerHasUpvoted ?? false,
+    viewerSavedItem: savedItemsMap.get(id) ?? null,
   };
 }
 
@@ -1069,15 +1064,24 @@ export async function listThreadContributions(
   const rawReplies = (repliesRes.data ?? []).map((r) => asRecord(r));
   const allIds = [...rootIds, ...rawReplies.map((r) => String(r.id))];
 
-  const promotionsMap = await fetchPromotionsByContributionIds(
-    db,
-    validProjectId,
-    allIds,
-  );
+  const [upvotesMap, savedItemsMap] = await Promise.all([
+    fetchUpvotesByContributionIds(db, validUserId, allIds),
+    fetchViewerSavedItemsByContributionIds(
+      db as unknown as SavedItemsDbClient,
+      validUserId,
+      validProjectId,
+      allIds,
+    ),
+  ]);
 
   const repliesByParent = new Map<string, ContributionItemDTO[]>();
   for (const replyRow of rawReplies) {
-    const mapped = mapContributionRow(replyRow, authorMap, promotionsMap);
+    const mapped = mapContributionRow(
+      replyRow,
+      authorMap,
+      upvotesMap,
+      savedItemsMap,
+    );
     if (mapped.parentId) {
       const bucket = repliesByParent.get(mapped.parentId) ?? [];
       bucket.push(mapped);
@@ -1086,7 +1090,12 @@ export async function listThreadContributions(
   }
 
   const items: RootContributionDTO[] = page.items.map((rootRow) => {
-    const mappedRoot = mapContributionRow(rootRow, authorMap, promotionsMap);
+    const mappedRoot = mapContributionRow(
+      rootRow,
+      authorMap,
+      upvotesMap,
+      savedItemsMap,
+    );
     return {
       ...mappedRoot,
       parentId: null,
@@ -1292,7 +1301,7 @@ export async function postContribution(
     });
   }
 
-  return mapContributionRow(createdRec, authorMap, new Map());
+  return mapContributionRow(createdRec, authorMap, new Map(), new Map());
 }
 
 export async function editContribution(
@@ -1370,12 +1379,23 @@ export async function editContribution(
     throw conflictError("Deleted contributions cannot be edited");
   }
 
-  const [authorMap, promotionsMap] = await Promise.all([
+  const [authorMap, upvotesMap, savedItemsMap] = await Promise.all([
     fetchGroupPeerAuthorMap(db, access.groupId),
-    fetchPromotionsByContributionIds(db, validProjectId, [validContributionId]),
+    fetchUpvotesByContributionIds(db, validUserId, [validContributionId]),
+    fetchViewerSavedItemsByContributionIds(
+      db as unknown as SavedItemsDbClient,
+      validUserId,
+      validProjectId,
+      [validContributionId],
+    ),
   ]);
 
-  return mapContributionRow(asRecord(updated), authorMap, promotionsMap);
+  return mapContributionRow(
+    asRecord(updated),
+    authorMap,
+    upvotesMap,
+    savedItemsMap,
+  );
 }
 
 export async function softDeleteContribution(
@@ -1470,22 +1490,44 @@ export async function softDeleteContribution(
     }
   }
 
-  const [authorMap, promotionsMap] = await Promise.all([
+  const [authorMap, upvotesMap, savedItemsMap] = await Promise.all([
     fetchGroupPeerAuthorMap(db, access.groupId),
-    fetchPromotionsByContributionIds(db, validProjectId, [validContributionId]),
+    fetchUpvotesByContributionIds(db, validUserId, [validContributionId]),
+    fetchViewerSavedItemsByContributionIds(
+      db as unknown as SavedItemsDbClient,
+      validUserId,
+      validProjectId,
+      [validContributionId],
+    ),
   ]);
 
-  return mapContributionRow(asRecord(updated), authorMap, promotionsMap);
+  return mapContributionRow(
+    asRecord(updated),
+    authorMap,
+    upvotesMap,
+    savedItemsMap,
+  );
 }
 
-export async function promoteContribution(
+export interface ToggleUpvoteServiceResult extends ToggleUpvoteResult {
+  groupId: string;
+  projectId: string;
+  projectPaperId: string;
+  threadId: string;
+}
+
+/**
+ * Toggles the authenticated user's upvote on a non-deleted discussion contribution.
+ * Enforces active group membership via `requireProjectAccess` and handles
+ * concurrent duplicate inserts (`23505`) gracefully without crashing.
+ */
+export async function toggleUpvote(
   projectId: string,
   contributionId: string,
   userId: string,
-  expectedGroupId: string | undefined,
-  input: PromoteContributionInput,
+  expectedGroupId?: string,
   client?: DiscussionsDbClient,
-): Promise<PromotedCandidateDTO> {
+): Promise<ToggleUpvoteServiceResult> {
   const validProjectId = assertValidUuidOrNotFound(projectId, "Project");
   const validContributionId = assertValidUuidOrNotFound(
     contributionId,
@@ -1496,14 +1538,6 @@ export async function promoteContribution(
       ? assertValidUuidOrNotFound(expectedGroupId, "Project")
       : undefined;
   const validUserId = assertValidUserId(userId);
-
-  const parsed = promoteContributionSchema.safeParse(input);
-  if (!parsed.success) {
-    throw validationError(
-      "Invalid promotion details",
-      formatZodErrors(parsed.error),
-    );
-  }
 
   const db = await resolveUserClient(client);
 
@@ -1519,328 +1553,79 @@ export async function promoteContribution(
   );
 
   if (contribution.deleted_at !== null) {
-    throw conflictError("Deleted contributions cannot be promoted");
+    throw conflictError("Deleted contributions cannot be upvoted");
   }
 
-  const { data: created, error: insertError } = await db
-    .from("promoted_candidates")
-    .insert({
-      project_id: validProjectId,
-      source_contribution_id: validContributionId,
-      created_by_user_id: validUserId,
-      candidate_type: parsed.data.candidateType,
-      title: parsed.data.title,
-      summary: parsed.data.summary,
-    })
-    .select(PROMOTED_CANDIDATE_SELECT)
-    .single();
-
-  if (insertError || !created) {
-    throw internalError("Failed to promote contribution");
-  }
-
-  const projectPaperId = String(thread.project_paper_id);
-  const [authorMap, paperInfoMap] = await Promise.all([
-    fetchGroupPeerAuthorMap(db, access.groupId),
-    fetchPaperTitleYearByProjectPaperIds(db, [projectPaperId]),
-  ]);
-
-  const createdRec = asRecord(created);
-  const paperInfo = paperInfoMap.get(projectPaperId);
-
-  return {
-    id: String(createdRec.id),
-    projectId: validProjectId,
-    sourceContributionId: validContributionId,
-    threadId: String(thread.id),
-    threadTitle: String(thread.title ?? ""),
-    projectPaperId,
-    paperTitle: paperInfo?.title ?? "",
-    candidateType: parseCandidateType(createdRec.candidate_type),
-    title: String(createdRec.title ?? parsed.data.title),
-    summary: String(createdRec.summary ?? parsed.data.summary),
-    createdBy: resolveAuthor(authorMap, validUserId),
-    sourceAuthorDisplayName: resolveAuthor(
-      authorMap,
-      String(contribution.author_id),
-    ).displayName,
-    sourceContributionType: parseContributionType(contribution.contribution_type),
-    sourceEpistemicRole: parseEpistemicRole(contribution.epistemic_role),
-    sourceAnchor: {
-      pageNumber:
-        typeof contribution.page_number === "number"
-          ? contribution.page_number
-          : null,
-      sectionLabel:
-        typeof contribution.section_label === "string"
-          ? contribution.section_label
-          : null,
-      figureOrTableLabel:
-        typeof contribution.figure_or_table_label === "string"
-          ? contribution.figure_or_table_label
-          : null,
-    },
-    createdAt: String(createdRec.created_at),
-    updatedAt: String(createdRec.updated_at),
-  };
-}
-
-export async function listProjectPromotedCandidates(
-  projectId: string,
-  userId: string,
-  expectedGroupId?: string,
-  query: ListPromotedCandidatesQuery | Record<string, unknown> = {},
-  client?: DiscussionsDbClient,
-): Promise<PageResult<PromotedCandidateDTO>> {
-  const validProjectId = assertValidUuidOrNotFound(projectId, "Project");
-  const validExpectedGroupId =
-    expectedGroupId !== undefined
-      ? assertValidUuidOrNotFound(expectedGroupId, "Project")
-      : undefined;
-  const validUserId = assertValidUserId(userId);
-
-  const parsedQuery = listPromotedCandidatesQuerySchema.safeParse(query);
-  if (!parsedQuery.success) {
-    throw validationError(
-      "Invalid promoted candidates query parameters",
-      formatZodErrors(parsedQuery.error),
-    );
-  }
-
-  const { cursor, limit, candidateType } = parsedQuery.data;
-  const decodedCursor = parseIsoCursor(cursor);
-  const db = await resolveUserClient(client);
-
-  const access = await requireProjectAccess(validProjectId, validUserId, {
-    expectedGroupId: validExpectedGroupId,
-    client: db as unknown as DbClientLike,
-  });
-
-  let candQuery = db
-    .from("promoted_candidates")
-    .select(PROMOTED_CANDIDATE_SELECT)
-    .eq("project_id", validProjectId)
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(limit + 1);
-
-  if (candidateType) {
-    candQuery = candQuery.eq("candidate_type", candidateType);
-  }
-  if (decodedCursor) {
-    candQuery = candQuery.or(buildDescKeysetFilter("created_at", decodedCursor));
-  }
-
-  const [candsRes, authorMap] = await Promise.all([
-    candQuery,
-    fetchGroupPeerAuthorMap(db, access.groupId),
-  ]);
-
-  if (candsRes.error) {
-    throw internalError("Failed to list promoted candidates");
-  }
-
-  const rawList = (candsRes.data ?? []).map((r) => asRecord(r));
-  const page = buildPageResult(rawList, limit, (item) => ({
-    sortVal: String(item.created_at),
-    id: String(item.id),
-  }));
-
-  if (page.items.length === 0) {
-    return {
-      items: [],
-      nextCursor: page.nextCursor,
-      hasMore: page.hasMore,
-    };
-  }
-
-  const contributionIds = Array.from(
-    new Set(page.items.map((item) => String(item.source_contribution_id))),
-  );
-  const { data: contribRows, error: contribError } = await db
-    .from("contributions")
-    .select(
-      "id, thread_id, author_id, contribution_type, epistemic_role, page_number, section_label, figure_or_table_label, deleted_at",
-    )
-    .in("id", contributionIds);
-
-  if (contribError) {
-    throw internalError("Failed to load promoted candidate sources");
-  }
-
-  const contribMap = new Map<string, Record<string, unknown>>();
-  const threadIds = new Set<string>();
-  for (const raw of contribRows ?? []) {
-    const rec = asRecord(raw);
-    if (typeof rec.id === "string") {
-      contribMap.set(rec.id, rec);
-      if (typeof rec.thread_id === "string") {
-        threadIds.add(rec.thread_id);
-      }
-    }
-  }
-
-  const threadMap = new Map<string, Record<string, unknown>>();
-  const projectPaperIds = new Set<string>();
-  if (threadIds.size > 0) {
-    const { data: threadRows, error: threadError } = await db
-      .from("discussion_threads")
-      .select("id, project_paper_id, title")
-      .in("id", Array.from(threadIds));
-
-    if (threadError) {
-      throw internalError("Failed to load promoted candidate threads");
-    }
-
-    for (const raw of threadRows ?? []) {
-      const rec = asRecord(raw);
-      if (typeof rec.id === "string") {
-        threadMap.set(rec.id, rec);
-        if (typeof rec.project_paper_id === "string") {
-          projectPaperIds.add(rec.project_paper_id);
-        }
-      }
-    }
-  }
-
-  const paperInfoMap = await fetchPaperTitleYearByProjectPaperIds(
-    db,
-    Array.from(projectPaperIds),
-  );
-
-  const items: PromotedCandidateDTO[] = page.items.map((row) => {
-    const sourceId = String(row.source_contribution_id);
-    const contrib = contribMap.get(sourceId) ?? {};
-    const threadId =
-      typeof contrib.thread_id === "string" ? contrib.thread_id : "";
-    const thread = threadMap.get(threadId) ?? {};
-    const projectPaperId =
-      typeof thread.project_paper_id === "string" ? thread.project_paper_id : "";
-    const paperInfo = paperInfoMap.get(projectPaperId);
-    const isSourceDeleted =
-      typeof contrib.deleted_at === "string" && contrib.deleted_at.length > 0;
-
-    return {
-      id: String(row.id),
-      projectId: String(row.project_id),
-      sourceContributionId: sourceId,
-      threadId,
-      threadTitle: typeof thread.title === "string" ? thread.title : "",
-      projectPaperId,
-      paperTitle: paperInfo?.title ?? "",
-      candidateType: parseCandidateType(row.candidate_type),
-      title: String(row.title ?? ""),
-      summary: String(row.summary ?? ""),
-      createdBy: resolveAuthor(authorMap, String(row.created_by_user_id)),
-      sourceAuthorDisplayName:
-        typeof contrib.author_id === "string"
-          ? resolveAuthor(authorMap, contrib.author_id).displayName
-          : "Former member",
-      sourceContributionType: parseContributionType(contrib.contribution_type),
-      sourceEpistemicRole: parseEpistemicRole(contrib.epistemic_role),
-      sourceAnchor: isSourceDeleted
-        ? {
-            pageNumber: null,
-            sectionLabel: null,
-            figureOrTableLabel: null,
-          }
-        : {
-            pageNumber:
-              typeof contrib.page_number === "number"
-                ? contrib.page_number
-                : null,
-            sectionLabel:
-              typeof contrib.section_label === "string"
-                ? contrib.section_label
-                : null,
-            figureOrTableLabel:
-              typeof contrib.figure_or_table_label === "string"
-                ? contrib.figure_or_table_label
-                : null,
-          },
-      createdAt: String(row.created_at),
-      updatedAt: String(row.updated_at),
-    };
-  });
-
-  return {
-    items,
-    nextCursor: page.nextCursor,
-    hasMore: page.hasMore,
-  };
-}
-
-export async function deletePromotedCandidate(
-  projectId: string,
-  candidateId: string,
-  userId: string,
-  expectedGroupId: string | undefined,
-  client?: DiscussionsDbClient,
-): Promise<DeletePromotedCandidateResult> {
-  const validProjectId = assertValidUuidOrNotFound(projectId, "Project");
-  const validCandidateId = assertValidUuidOrNotFound(
-    candidateId,
-    "Promoted candidate",
-  );
-  const validExpectedGroupId =
-    expectedGroupId !== undefined
-      ? assertValidUuidOrNotFound(expectedGroupId, "Project")
-      : undefined;
-  const validUserId = assertValidUserId(userId);
-
-  const db = await resolveUserClient(client);
-
-  const access = await requireProjectAccess(validProjectId, validUserId, {
-    expectedGroupId: validExpectedGroupId,
-    client: db as unknown as DbClientLike,
-  });
-
-  const { data: existing, error: fetchError } = await db
-    .from("promoted_candidates")
-    .select("id, project_id, created_by_user_id")
-    .eq("id", validCandidateId)
-    .eq("project_id", validProjectId)
-    .maybeSingle();
-
-  if (fetchError) {
-    throw internalError("Failed to look up promoted candidate");
-  }
-  if (!existing) {
-    throw notFoundError("Promoted candidate not found");
-  }
-
-  const existingRec = asRecord(existing);
-  if (
-    !canModerateResource(
-      access.role,
-      validUserId,
-      String(existingRec.created_by_user_id),
-    )
-  ) {
-    throw forbiddenError(
-      "Only the candidate creator or a group admin can remove this promoted candidate",
-    );
-  }
-
-  const { data: deleted, error: deleteError } = await db
-    .from("promoted_candidates")
-    .delete()
-    .eq("id", validCandidateId)
-    .eq("project_id", validProjectId)
+  const { data: existing, error: lookupError } = await db
+    .from("contribution_upvotes")
     .select("id")
+    .eq("contribution_id", validContributionId)
+    .eq("user_id", validUserId)
     .maybeSingle();
 
-  if (deleteError) {
-    throw internalError("Failed to delete promoted candidate");
-  }
-  if (!deleted) {
-    throw notFoundError("Promoted candidate not found");
+  if (lookupError) {
+    throw internalError("Failed to check upvote status");
   }
 
+  let upvoted: boolean;
+  if (existing) {
+    const { error: deleteError } = await db
+      .from("contribution_upvotes")
+      .delete()
+      .eq("contribution_id", validContributionId)
+      .eq("user_id", validUserId);
+
+    if (deleteError) {
+      throw internalError("Failed to remove upvote");
+    }
+    upvoted = false;
+  } else {
+    const { error: insertError } = await db
+      .from("contribution_upvotes")
+      .insert({
+        contribution_id: validContributionId,
+        user_id: validUserId,
+      });
+
+    if (insertError) {
+      if (getPgErrorCode(insertError) === "23505") {
+        // Concurrent duplicate insert: treat as already upvoted without crashing.
+        upvoted = true;
+      } else {
+        throw internalError("Failed to add upvote");
+      }
+    } else {
+      upvoted = true;
+    }
+  }
+
+  const {
+    count,
+    data: countRows,
+    error: countError,
+  } = await db
+    .from("contribution_upvotes")
+    .select("id", { count: "exact", head: true })
+    .eq("contribution_id", validContributionId);
+
+  if (countError) {
+    throw internalError("Failed to count contribution upvotes");
+  }
+
+  const upvoteCount =
+    typeof count === "number"
+      ? count
+      : Array.isArray(countRows)
+        ? countRows.length
+        : 0;
+
   return {
-    deleted: true,
-    candidateId: validCandidateId,
-    projectId: validProjectId,
+    upvoted,
+    upvoteCount,
+    contributionId: validContributionId,
     groupId: access.groupId,
+    projectId: validProjectId,
+    projectPaperId: String(thread.project_paper_id ?? ""),
+    threadId: String(thread.id ?? ""),
   };
 }

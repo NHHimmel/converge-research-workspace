@@ -14,28 +14,27 @@ import {
   createThreadSchema,
   editContributionSchema,
   postContributionSchema,
-  promoteContributionSchema,
   softDeleteContributionSchema,
+  toggleUpvoteSchema,
   updateThreadSchema,
   updateThreadTitleSchema,
+  type ToggleUpvoteInput,
 } from "@/modules/discussions/schemas";
 import {
   createThread,
-  deletePromotedCandidate,
   editContribution,
   listThreadContributions,
   postContribution,
-  promoteContribution,
   softDeleteContribution,
+  toggleUpvote,
   updateThread,
 } from "@/modules/discussions/service";
 import type {
   ContributionItemDTO,
-  DeletePromotedCandidateResult,
   DiscussionActionResult,
-  PromotedCandidateDTO,
   RootContributionDTO,
   ThreadListItemDTO,
+  ToggleUpvoteResult,
 } from "@/modules/discussions/types";
 
 function getFormString(formData: FormData, key: string): string | undefined {
@@ -80,6 +79,7 @@ function revalidateDiscussionPaths(
   }
   revalidatePath(`/groups/${groupId}/projects/${projectId}/discussions`);
   revalidatePath(`/groups/${groupId}/projects/${projectId}`);
+  revalidatePath("/saved");
   revalidatePath("/dashboard");
 }
 
@@ -482,30 +482,56 @@ export async function softDeleteContributionAction(
   }
 }
 
-export async function promoteContributionAction(
-  _prevState: DiscussionActionResult<PromotedCandidateDTO> | null,
+export async function toggleUpvoteAction(
+  input: ToggleUpvoteInput,
+): Promise<DiscussionActionResult<ToggleUpvoteResult>>;
+export async function toggleUpvoteAction(
   formData: FormData,
-): Promise<DiscussionActionResult<PromotedCandidateDTO>> {
+): Promise<DiscussionActionResult<ToggleUpvoteResult>>;
+export async function toggleUpvoteAction(
+  _prevState: DiscussionActionResult<ToggleUpvoteResult> | null,
+  formData: FormData,
+): Promise<DiscussionActionResult<ToggleUpvoteResult>>;
+export async function toggleUpvoteAction(
+  inputOrPrevState:
+    | ToggleUpvoteInput
+    | FormData
+    | DiscussionActionResult<ToggleUpvoteResult>
+    | null,
+  maybeFormData?: FormData,
+): Promise<DiscussionActionResult<ToggleUpvoteResult>> {
   const requestId = createRequestId();
   const log = logger.withContext({
     requestId,
-    action: "promoteContributionAction",
+    action: "toggleUpvoteAction",
   });
 
-  const groupId = getFormString(formData, "groupId") ?? "";
-  const projectId = getFormString(formData, "projectId") ?? "";
-  const contributionId = getFormString(formData, "contributionId") ?? "";
+  let rawPayload: Record<string, unknown> = {};
+  if (maybeFormData instanceof FormData) {
+    rawPayload = {
+      groupId: getFormString(maybeFormData, "groupId"),
+      projectId: getFormString(maybeFormData, "projectId"),
+      contributionId: getFormString(maybeFormData, "contributionId"),
+    };
+  } else if (inputOrPrevState instanceof FormData) {
+    rawPayload = {
+      groupId: getFormString(inputOrPrevState, "groupId"),
+      projectId: getFormString(inputOrPrevState, "projectId"),
+      contributionId: getFormString(inputOrPrevState, "contributionId"),
+    };
+  } else if (
+    inputOrPrevState &&
+    typeof inputOrPrevState === "object" &&
+    "contributionId" in inputOrPrevState
+  ) {
+    rawPayload = { ...inputOrPrevState };
+  }
 
-  const parsed = promoteContributionSchema.safeParse({
-    candidateType: getFormString(formData, "candidateType"),
-    title: getFormString(formData, "title"),
-    summary: getFormString(formData, "summary"),
-  });
-
+  const parsed = toggleUpvoteSchema.safeParse(rawPayload);
   if (!parsed.success) {
     return {
       ok: false,
-      error: "Please check the promoted candidate details.",
+      error: "Invalid upvote request.",
       fieldErrors: formatZodErrors(parsed.error),
       code: "VALIDATION_ERROR",
     };
@@ -513,90 +539,35 @@ export async function promoteContributionAction(
 
   try {
     const session = await requireSession();
-    const promoted = await promoteContribution(
-      projectId,
-      contributionId,
+    const result = await toggleUpvote(
+      parsed.data.projectId,
+      parsed.data.contributionId,
       session.userId,
-      groupId,
-      parsed.data,
+      parsed.data.groupId,
     );
 
     revalidateDiscussionPaths(
-      groupId,
-      promoted.projectId,
-      promoted.projectPaperId,
+      result.groupId,
+      result.projectId,
+      result.projectPaperId || undefined,
     );
 
     return {
       ok: true,
-      data: promoted,
-      message: "Contribution promoted.",
+      data: {
+        upvoted: result.upvoted,
+        upvoteCount: result.upvoteCount,
+        contributionId: result.contributionId,
+      },
+      message: result.upvoted ? "Upvoted." : "Upvote removed.",
     };
   } catch (err) {
-    log.error("promoteContributionAction failed", {
+    log.error("toggleUpvoteAction failed", {
       error: err,
-      groupId,
-      projectId,
-      contributionId,
+      projectId: parsed.data.projectId,
+      contributionId: parsed.data.contributionId,
     });
-    return mapActionError(err, "Unable to promote contribution right now.");
-  }
-}
-
-export async function deletePromotedCandidateAction(
-  formData: FormData,
-): Promise<DiscussionActionResult<DeletePromotedCandidateResult>>;
-export async function deletePromotedCandidateAction(
-  _prevState: DiscussionActionResult<DeletePromotedCandidateResult> | null,
-  formData: FormData,
-): Promise<DiscussionActionResult<DeletePromotedCandidateResult>>;
-export async function deletePromotedCandidateAction(
-  prevStateOrFormData:
-    | DiscussionActionResult<DeletePromotedCandidateResult>
-    | FormData
-    | null,
-  maybeFormData?: FormData,
-): Promise<DiscussionActionResult<DeletePromotedCandidateResult>> {
-  const formData = extractFormData(prevStateOrFormData, maybeFormData);
-  const requestId = createRequestId();
-  const log = logger.withContext({
-    requestId,
-    action: "deletePromotedCandidateAction",
-  });
-
-  const groupId = getFormString(formData, "groupId") ?? "";
-  const projectId = getFormString(formData, "projectId") ?? "";
-  const candidateId = getFormString(formData, "candidateId") ?? "";
-  const projectPaperId = getFormString(formData, "projectPaperId");
-
-  try {
-    const session = await requireSession();
-    const deleted = await deletePromotedCandidate(
-      projectId,
-      candidateId,
-      session.userId,
-      groupId,
-    );
-
-    revalidateDiscussionPaths(
-      deleted.groupId,
-      deleted.projectId,
-      projectPaperId,
-    );
-
-    return {
-      ok: true,
-      data: deleted,
-      message: "Promoted candidate removed.",
-    };
-  } catch (err) {
-    log.error("deletePromotedCandidateAction failed", {
-      error: err,
-      groupId,
-      projectId,
-      candidateId,
-    });
-    return mapActionError(err, "Unable to remove promoted candidate right now.");
+    return mapActionError(err, "Unable to update upvote right now.");
   }
 }
 

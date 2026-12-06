@@ -38,6 +38,7 @@ import {
   listThreadContributions,
 } from "@/modules/discussions/service";
 import { getProjectPaperDetail } from "@/modules/papers/service";
+import { listUserSavedCategories } from "@/modules/saved-items/service";
 import {
   isSafeExternalHttpUrl,
   METADATA_SOURCE_LABELS,
@@ -149,11 +150,12 @@ export default async function PaperDiscussionWorkspacePage({
     ? parsedEpistemic.data
     : undefined;
 
-  const [paperRes, threadsRes] = await Promise.allSettled([
+  const [paperRes, threadsRes, categoriesRes] = await Promise.allSettled([
     getProjectPaperDetail(projectId, projectPaperId, session.userId, groupId),
     listPaperThreads(projectId, projectPaperId, session.userId, groupId, {
       limit: 50,
     }),
+    listUserSavedCategories(session.userId),
   ]);
 
   if (paperRes.status === "rejected") {
@@ -171,6 +173,8 @@ export default async function PaperDiscussionWorkspacePage({
   const threads =
     threadsRes.status === "fulfilled" ? threadsRes.value.items : [];
   const threadsLoadError = threadsRes.status === "rejected";
+  const savedCategories =
+    categoriesRes.status === "fulfilled" ? categoriesRes.value : [];
 
   const activeThread = requestedThreadId
     ? (threads.find((item) => item.id === requestedThreadId) ?? null)
@@ -663,6 +667,7 @@ export default async function PaperDiscussionWorkspacePage({
                 initialItems={contributionsPage.items}
                 initialNextCursor={contributionsPage.nextCursor}
                 initialHasMore={contributionsPage.hasMore}
+                initialSavedCategories={savedCategories}
                 groupId={paper.groupId}
                 projectId={paper.projectId}
                 projectPaperId={paper.projectPaperId}

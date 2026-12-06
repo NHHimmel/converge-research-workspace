@@ -13,6 +13,7 @@ export interface WorkspaceNavItem {
     | "/groups"
     | "/projects"
     | "/papers"
+    | "/saved"
     | "/notifications"
     | "/settings";
 }
@@ -22,6 +23,7 @@ export const WORKSPACE_NAV_ITEMS: readonly WorkspaceNavItem[] = [
   { label: "Groups", href: "/groups" },
   { label: "Projects", href: "/projects" },
   { label: "Papers", href: "/papers" },
+  { label: "Saved", href: "/saved" },
   { label: "Notifications", href: "/notifications" },
   { label: "Settings", href: "/settings" },
 ];

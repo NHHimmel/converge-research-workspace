@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
   boundedString,
-  candidateTypeSchema,
   contributionTypeSchema,
   epistemicRoleSchema,
   paginationQuerySchema,
@@ -136,13 +135,13 @@ export type SoftDeleteContributionInput = z.input<
   typeof softDeleteContributionSchema
 >;
 
-export const promoteContributionSchema = z.object({
-  candidateType: candidateTypeSchema,
-  title: boundedString(1, 200),
-  summary: boundedString(1, 2000),
+export const toggleUpvoteSchema = z.object({
+  groupId: emptyStringToUndefined(uuidSchema),
+  projectId: uuidSchema,
+  contributionId: uuidSchema,
 });
 
-export type PromoteContributionInput = z.input<typeof promoteContributionSchema>;
+export type ToggleUpvoteInput = z.input<typeof toggleUpvoteSchema>;
 
 export const listPaperThreadsQuerySchema = paginationQuerySchema;
 
@@ -164,12 +163,4 @@ export const listThreadContributionsQuerySchema = paginationQuerySchema.extend({
 
 export type ListThreadContributionsQuery = z.input<
   typeof listThreadContributionsQuerySchema
->;
-
-export const listPromotedCandidatesQuerySchema = paginationQuerySchema.extend({
-  candidateType: emptyStringToUndefined(candidateTypeSchema),
-});
-
-export type ListPromotedCandidatesQuery = z.input<
-  typeof listPromotedCandidatesQuerySchema
 >;

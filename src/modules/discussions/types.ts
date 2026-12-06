@@ -1,9 +1,11 @@
 import type { ErrorCode } from "@/lib/errors";
 import type {
-  CandidateType,
   ContributionType,
   EpistemicRole,
 } from "@/lib/validation/primitives";
+import type { ContributionSavedItemDTO } from "@/modules/saved-items/types";
+
+export type { ContributionSavedItemDTO };
 
 export const THREAD_EDIT_WINDOW_MS = 15 * 60 * 1000;
 
@@ -49,10 +51,10 @@ export interface ContributionAnchorDTO {
   passageQuote: string | null;
 }
 
-export interface ContributionPromotionSummaryDTO {
-  id: string;
-  candidateType: CandidateType;
-  title: string;
+export interface ToggleUpvoteResult {
+  upvoted: boolean;
+  upvoteCount: number;
+  contributionId: string;
 }
 
 export interface ContributionItemDTO {
@@ -69,43 +71,15 @@ export interface ContributionItemDTO {
   isDeleted: boolean;
   deletedAt: string | null;
   createdAt: string;
-  promotions: ContributionPromotionSummaryDTO[];
+  upvoteCount: number;
+  viewerHasUpvoted: boolean;
+  /** Strictly private to the authenticated viewer; null when not saved by viewer. */
+  viewerSavedItem: ContributionSavedItemDTO | null;
 }
 
 export interface RootContributionDTO extends ContributionItemDTO {
   parentId: null;
   replies: ContributionItemDTO[];
-}
-
-export interface PromotedCandidateDTO {
-  id: string;
-  projectId: string;
-  sourceContributionId: string;
-  threadId: string;
-  threadTitle: string;
-  projectPaperId: string;
-  paperTitle: string;
-  candidateType: CandidateType;
-  title: string;
-  summary: string;
-  createdBy: DiscussionAuthorDTO;
-  sourceAuthorDisplayName: string;
-  sourceContributionType: ContributionType;
-  sourceEpistemicRole: EpistemicRole;
-  sourceAnchor: {
-    pageNumber: number | null;
-    sectionLabel: string | null;
-    figureOrTableLabel: string | null;
-  };
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface DeletePromotedCandidateResult {
-  deleted: true;
-  candidateId: string;
-  projectId: string;
-  groupId: string;
 }
 
 export type DiscussionActionResult<T = void> =
