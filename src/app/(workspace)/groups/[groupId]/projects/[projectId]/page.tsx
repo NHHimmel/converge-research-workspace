@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ActivityEventText } from "@/components/layout/activity-text";
 import { AvatarInitials } from "@/components/layout/avatar-initials";
 import { ErrorState, PermissionDeniedState } from "@/components/layout/states";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
@@ -22,7 +23,6 @@ import {
   listProjectThreads,
 } from "@/modules/discussions/service";
 import type { PromotedCandidateDTO } from "@/modules/discussions/types";
-import type { GroupActivityItem } from "@/modules/groups/types";
 import { listProjectPapers } from "@/modules/papers/service";
 import {
   READING_STATUS_LABELS,
@@ -36,6 +36,7 @@ import {
   EpistemicRoleBadge,
   ThreadStatusBadge,
 } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/discussion-badges";
+import { LazyInlineMarkdownMath } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/lazy-markdown-content";
 
 export const dynamic = "force-dynamic";
 
@@ -65,45 +66,6 @@ function formatTimestamp(iso: string): string {
     month: "short",
     day: "numeric",
   });
-}
-
-function describeProjectEvent(event: GroupActivityItem): string {
-  const title =
-    typeof event.metadata.title === "string" ? event.metadata.title : null;
-  const verb =
-    typeof event.metadata.verb === "string" ? event.metadata.verb : null;
-
-  if (event.eventType === "project_updated") {
-    if (verb === "created") {
-      return title
-        ? `${event.actorDisplayName} created project "${title}"`
-        : `${event.actorDisplayName} created this project`;
-    }
-    return title
-      ? `${event.actorDisplayName} updated "${title}"`
-      : `${event.actorDisplayName} updated project details`;
-  }
-  if (event.eventType === "paper_added") {
-    return title
-      ? `${event.actorDisplayName} added paper "${title}"`
-      : `${event.actorDisplayName} added a paper`;
-  }
-  if (event.eventType === "thread_created") {
-    return title
-      ? `${event.actorDisplayName} started thread "${title}"`
-      : `${event.actorDisplayName} started a discussion thread`;
-  }
-  if (event.eventType === "contribution_posted") {
-    const threadTitle =
-      typeof event.metadata.thread_title === "string" &&
-      event.metadata.thread_title.trim().length > 0
-        ? event.metadata.thread_title
-        : null;
-    return threadTitle
-      ? `${event.actorDisplayName} posted a contribution in "${threadTitle}"`
-      : `${event.actorDisplayName} posted a contribution`;
-  }
-  return `${event.actorDisplayName} updated the project`;
 }
 
 function formatSourceAnchor(anchor: PromotedCandidateDTO["sourceAnchor"]): string | null {
@@ -313,7 +275,7 @@ export default async function ProjectOverviewPage({
                             href={`${basePath}/papers/${thread.projectPaperId}?thread=${thread.id}`}
                             className="text-sm font-medium text-ink transition-colors hover:text-crimson hover:underline"
                           >
-                            {thread.title}
+                            <LazyInlineMarkdownMath content={thread.title} />
                           </Link>
                           <ThreadStatusBadge isResolved={thread.isResolved} />
                         </div>
@@ -508,8 +470,8 @@ export default async function ProjectOverviewPage({
                         key={event.id}
                         className="flex flex-col gap-0.5 px-3.5 py-2.5 transition-colors hover:bg-surface/80"
                       >
-                        <span className="leading-snug text-ink">
-                          {describeProjectEvent(event)}
+                        <span className="font-normal leading-snug text-ink">
+                          <ActivityEventText event={event} scope="project" />
                         </span>
                         <span className="text-xs text-muted tabular-nums">
                           {formatTimestamp(event.createdAt)}

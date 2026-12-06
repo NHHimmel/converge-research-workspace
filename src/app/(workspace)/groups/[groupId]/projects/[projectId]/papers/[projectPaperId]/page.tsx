@@ -52,6 +52,7 @@ import {
   EPISTEMIC_ROLE_OPTIONS,
   ThreadStatusBadge,
 } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/discussion-badges";
+import { LazyInlineMarkdownMath } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/lazy-markdown-content";
 import { ThreadHeaderCard } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/thread-header-card";
 import {
   CollapsibleAbstract,
@@ -344,7 +345,10 @@ export default async function PaperDiscussionWorkspacePage({
                       ].join(" ")}
                     >
                       <div className="font-medium leading-snug">
-                        {thread.title}
+                        <LazyInlineMarkdownMath
+                          content={thread.title}
+                          inverted={isActive}
+                        />
                       </div>
                       <div
                         className={[
@@ -483,7 +487,10 @@ export default async function PaperDiscussionWorkspacePage({
                       : "border-border-strong bg-surface text-ink hover:border-crimson-border hover:bg-crimson-tint hover:text-crimson",
                   ].join(" ")}
                 >
-                  <span>{thread.title}</span>
+                  <LazyInlineMarkdownMath
+                    content={thread.title}
+                    inverted={isActive}
+                  />
                   <span
                     className={
                       isActive ? "text-crimson-tint tabular-nums" : "text-muted tabular-nums"

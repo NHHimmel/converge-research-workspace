@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ActivityEventText } from "@/components/layout/activity-text";
 import { PageHeader } from "@/components/layout/page-header";
 import { EmptyState, ErrorState } from "@/components/layout/states";
 import { Alert } from "@/components/ui/alert";
@@ -62,37 +63,6 @@ function formatShortDate(iso: string): string {
     month: "short",
     day: "numeric",
   }).format(date);
-}
-
-function describeActivityEvent(event: GroupActivityItem): string {
-  const title =
-    typeof event.metadata.title === "string" ? event.metadata.title : null;
-  const verb =
-    typeof event.metadata.verb === "string" ? event.metadata.verb : null;
-
-  switch (event.eventType) {
-    case "member_joined":
-      return `${event.actorDisplayName} joined the group`;
-    case "paper_added":
-      return title
-        ? `${event.actorDisplayName} added paper "${title}"`
-        : `${event.actorDisplayName} added a paper`;
-    case "thread_created":
-      return title
-        ? `${event.actorDisplayName} started thread "${title}"`
-        : `${event.actorDisplayName} started a discussion thread`;
-    case "contribution_posted":
-      return `${event.actorDisplayName} posted a note`;
-    case "project_updated":
-      if (verb === "created") {
-        return title
-          ? `${event.actorDisplayName} created project "${title}"`
-          : `${event.actorDisplayName} created a project`;
-      }
-      return title
-        ? `${event.actorDisplayName} updated project "${title}"`
-        : `${event.actorDisplayName} updated a project`;
-  }
 }
 
 export default async function DashboardPage() {
@@ -454,8 +424,8 @@ export default async function DashboardPage() {
                               href={targetHref}
                               className="block px-5 py-3.5 transition-colors hover:bg-crimson-tint/60"
                             >
-                              <p className="text-sm leading-snug text-ink">
-                                {describeActivityEvent(event)}
+                              <p className="text-sm font-normal leading-snug text-ink">
+                                <ActivityEventText event={event} scope="dashboard" />
                               </p>
                               <p className="mt-1 text-xs text-muted">
                                 {event.groupName ? `${event.groupName} · ` : ""}

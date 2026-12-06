@@ -26,6 +26,7 @@ import {
   CONTRIBUTION_TYPE_OPTIONS,
   ThreadStatusBadge,
 } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/discussion-badges";
+import { LazyInlineMarkdownMath } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/lazy-markdown-content";
 
 export const dynamic = "force-dynamic";
 
@@ -238,7 +239,7 @@ export default async function ProjectDiscussionsPage({
                         href={`${projectBasePath}/papers/${thread.projectPaperId}?thread=${thread.id}`}
                         className="text-sm font-semibold text-ink transition-colors hover:text-crimson hover:underline"
                       >
-                        {thread.title}
+                        <LazyInlineMarkdownMath content={thread.title} />
                       </Link>
                       <ThreadStatusBadge isResolved={thread.isResolved} />
                     </div>

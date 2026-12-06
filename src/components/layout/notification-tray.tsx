@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
+import { NotificationTitleText } from "@/components/layout/activity-text";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -447,9 +448,12 @@ export function NotificationTray({ initialData }: NotificationTrayProps) {
                           <Link
                             href={item.targetHref}
                             onClick={() => setOpen(false)}
-                            className="block text-xs font-medium leading-snug text-ink hover:text-crimson hover:underline"
+                            className="group block text-xs font-normal leading-snug text-ink hover:text-crimson hover:underline"
                           >
-                            {item.title}
+                            <NotificationTitleText
+                              title={item.title}
+                              actorDisplayName={item.actorDisplayName}
+                            />
                           </Link>
                           <p className="mt-0.5 truncate text-[11px] text-muted">
                             {item.groupName}
@@ -518,7 +522,11 @@ export function NotificationTray({ initialData }: NotificationTrayProps) {
                               {invite.groupName}
                             </p>
                             <p className="mt-0.5 text-[11px] text-muted">
-                              Invited by {invite.inviterDisplayName} · Expires{" "}
+                              Invited by{" "}
+                              <strong className="font-semibold text-ink">
+                                {invite.inviterDisplayName}
+                              </strong>{" "}
+                              · Expires{" "}
                               <span className="tabular-nums">
                                 {formatShortDate(invite.expiresAt)}
                               </span>

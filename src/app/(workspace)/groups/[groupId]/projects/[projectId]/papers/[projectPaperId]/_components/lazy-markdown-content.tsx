@@ -8,6 +8,14 @@ const LazyMarkdownRenderer = lazy(() =>
   ).then((mod) => ({ default: mod.MarkdownMathContent })),
 );
 
+const LazyInlineMarkdownRenderer = lazy(() =>
+  import(
+    "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/markdown-content"
+  ).then((mod) => ({ default: mod.InlineMarkdownMathContent })),
+);
+
+const INLINE_SYNTAX_RE = /[$*_`\\[\]]/;
+
 export interface LazyMarkdownMathContentProps {
   content: string;
   className?: string;
@@ -33,6 +41,35 @@ export function LazyMarkdownMathContent({
       }
     >
       <LazyMarkdownRenderer content={content} className={className} />
+    </Suspense>
+  );
+}
+
+export interface LazyInlineMarkdownMathProps {
+  content: string;
+  className?: string;
+  allowLinks?: boolean;
+  inverted?: boolean;
+}
+
+export function LazyInlineMarkdownMath({
+  content,
+  className,
+  allowLinks = false,
+  inverted = false,
+}: LazyInlineMarkdownMathProps) {
+  if (!INLINE_SYNTAX_RE.test(content)) {
+    return <span className={className}>{content}</span>;
+  }
+
+  return (
+    <Suspense fallback={<span className={className}>{content}</span>}>
+      <LazyInlineMarkdownRenderer
+        content={content}
+        className={className}
+        allowLinks={allowLinks}
+        inverted={inverted}
+      />
     </Suspense>
   );
 }

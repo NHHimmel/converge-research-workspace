@@ -116,8 +116,8 @@ export default async function HomePage() {
 
       <main id="main-content" className="flex-1">
         <section className="mx-auto max-w-5xl px-4 pt-12 pb-10 sm:px-6 sm:pt-16 sm:pb-14">
-          <p className="text-xs font-semibold tracking-wider text-crimson uppercase">
-            {BRAND.shortTagline}
+          <p className="text-xs font-semibold tracking-[0.12em] text-crimson uppercase sm:text-[13px]">
+            {BRAND.headline}
           </p>
           <h1 className="mt-3 max-w-3xl font-serif text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
             {BRAND.tagline}

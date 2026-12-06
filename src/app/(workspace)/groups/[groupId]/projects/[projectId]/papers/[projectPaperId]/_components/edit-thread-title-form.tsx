@@ -70,7 +70,7 @@ export function EditThreadTitleForm({
         htmlFor={inputId}
         label="Edit thread title"
         required
-        hint="Editable by the creator within 15 minutes before another member replies."
+        hint="Editable by the creator within 15 minutes before another member replies. Supports inline Markdown and $LaTeX$."
         error={fieldErrors?.title}
       >
         <Input

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { ActivityEventText } from "@/components/layout/activity-text";
 import { AvatarInitials } from "@/components/layout/avatar-initials";
 import { PageHeader } from "@/components/layout/page-header";
 import {
@@ -47,7 +48,7 @@ import {
   listGroupInvitations,
   listGroupMembers,
 } from "@/modules/groups/service";
-import type { GroupActivityItem, GroupDetail } from "@/modules/groups/types";
+import type { GroupDetail } from "@/modules/groups/types";
 import { listGroupProjects } from "@/modules/projects/service";
 import { CreateProjectForm } from "@/app/(workspace)/groups/[groupId]/_components/create-project-form";
 import {
@@ -102,33 +103,6 @@ function formatTimestamp(iso: string): string {
     month: "short",
     day: "numeric",
   });
-}
-
-function describeActivityEvent(event: GroupActivityItem): string {
-  const title =
-    typeof event.metadata.title === "string" ? event.metadata.title : null;
-  const verb =
-    typeof event.metadata.verb === "string" ? event.metadata.verb : null;
-
-  switch (event.eventType) {
-    case "member_joined":
-      return `${event.actorDisplayName} joined the group`;
-    case "project_updated":
-      if (verb === "created") {
-        return title
-          ? `${event.actorDisplayName} created project "${title}"`
-          : `${event.actorDisplayName} created a project`;
-      }
-      return title
-        ? `${event.actorDisplayName} updated project "${title}"`
-        : `${event.actorDisplayName} updated a project`;
-    case "paper_added":
-      return `${event.actorDisplayName} added a paper`;
-    case "thread_created":
-      return `${event.actorDisplayName} started a discussion thread`;
-    case "contribution_posted":
-      return `${event.actorDisplayName} posted a contribution`;
-  }
 }
 
 export default async function GroupWorkspacePage({
@@ -655,16 +629,18 @@ async function ActivityTabSection({
                 key={event.id}
                 className="flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-surface/80 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="text-sm text-ink">
+                <div className="text-sm font-normal text-ink">
                   {event.projectId ? (
                     <Link
                       href={`/groups/${groupId}/projects/${event.projectId}`}
                       className="hover:underline"
                     >
-                      {describeActivityEvent(event)}
+                      <ActivityEventText event={event} scope="group" />
                     </Link>
                   ) : (
-                    <span>{describeActivityEvent(event)}</span>
+                    <span>
+                      <ActivityEventText event={event} scope="group" />
+                    </span>
                   )}
                 </div>
                 <span className="shrink-0 text-xs text-muted tabular-nums">

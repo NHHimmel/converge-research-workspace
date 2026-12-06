@@ -96,7 +96,7 @@ export function CreateThreadForm({
         htmlFor={inputId}
         label="New discussion thread"
         required
-        hint="Focus on a method, section, or question."
+        hint="Focus on a method, section, or question. Supports inline Markdown and $LaTeX$."
         error={fieldErrors?.title}
       >
         <Input

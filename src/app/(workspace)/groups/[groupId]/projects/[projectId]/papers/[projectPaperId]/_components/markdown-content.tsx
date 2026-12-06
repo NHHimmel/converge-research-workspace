@@ -2,6 +2,7 @@
 
 import { Fragment, lazy, Suspense, useMemo, type ReactNode } from "react";
 import {
+  parseInlineMarkdown,
   parseMarkdownBlocks,
   type InlineNode,
   type MarkdownBlock,
@@ -13,56 +14,114 @@ const LazyKatexMath = lazy(() =>
   ).then((mod) => ({ default: mod.KatexMath })),
 );
 
-function MathFallback({ tex }: { tex: string }) {
+function MathFallback({
+  tex,
+  inverted = false,
+}: {
+  tex: string;
+  inverted?: boolean;
+}) {
   return (
-    <span className="inline-block rounded bg-surface-subtle px-1 py-0.5 font-mono text-xs text-muted">
+    <span
+      className={
+        inverted
+          ? "inline-block rounded bg-white/15 px-1 py-0.5 font-mono text-[0.85em] text-current"
+          : "inline-block rounded bg-surface-subtle px-1 py-0.5 font-mono text-xs text-muted"
+      }
+    >
       {tex}
     </span>
   );
 }
 
-function renderInlineNodes(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
+interface InlineRenderOptions {
+  allowLinks?: boolean;
+  inverted?: boolean;
+  inlineTitle?: boolean;
+}
+
+function renderInlineNodes(
+  nodes: InlineNode[],
+  keyPrefix: string,
+  options: InlineRenderOptions = {},
+): ReactNode[] {
+  const {
+    allowLinks = true,
+    inverted = false,
+    inlineTitle = false,
+  } = options;
+
   return nodes.map((node, idx) => {
     const key = `${keyPrefix}-${idx}`;
     switch (node.type) {
       case "text":
         return <Fragment key={key}>{node.value}</Fragment>;
       case "break":
-        return <br key={key} />;
+        return inlineTitle ? <Fragment key={key}> </Fragment> : <br key={key} />;
       case "code":
         return (
           <code
             key={key}
-            className="rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[0.8125rem] text-crimson-ink"
+            className={
+              inverted
+                ? "rounded border border-white/25 bg-white/15 px-1 py-0.5 font-mono text-[0.875em] text-current"
+                : inlineTitle
+                  ? "rounded border border-border bg-surface-subtle px-1 py-0.5 font-mono text-[0.875em] text-crimson-ink"
+                  : "rounded border border-border bg-surface-subtle px-1.5 py-0.5 font-mono text-[0.8125rem] text-crimson-ink"
+            }
           >
             {node.value}
           </code>
         );
       case "inline_math":
         return (
-          <Suspense key={key} fallback={<MathFallback tex={node.tex} />}>
+          <Suspense
+            key={key}
+            fallback={<MathFallback tex={node.tex} inverted={inverted} />}
+          >
             <LazyKatexMath tex={node.tex} displayMode={false} />
           </Suspense>
         );
       case "strong":
         return (
-          <strong key={key} className="font-semibold text-ink">
-            {renderInlineNodes(node.children, key)}
+          <strong
+            key={key}
+            className={
+              inlineTitle
+                ? "font-bold text-current"
+                : "font-semibold text-ink"
+            }
+          >
+            {renderInlineNodes(node.children, key, options)}
           </strong>
         );
       case "em":
         return (
           <em key={key} className="italic">
-            {renderInlineNodes(node.children, key)}
+            {renderInlineNodes(node.children, key, options)}
           </em>
         );
       case "strong_em":
         return (
-          <strong key={key} className="font-semibold italic text-ink">
-            {renderInlineNodes(node.children, key)}
+          <strong
+            key={key}
+            className={
+              inlineTitle
+                ? "font-bold italic text-current"
+                : "font-semibold italic text-ink"
+            }
+          >
+            {renderInlineNodes(node.children, key, options)}
           </strong>
         );
       case "link":
+        if (!allowLinks) {
+          return (
+            <Fragment key={key}>
+              {renderInlineNodes(node.children, key, options)}
+            </Fragment>
+          );
+        }
         return (
           <a
             key={key}
@@ -71,7 +130,7 @@ function renderInlineNodes(nodes: InlineNode[], keyPrefix: string): ReactNode[] 
             rel="noopener noreferrer"
             className="font-medium text-crimson underline decoration-crimson-border underline-offset-2 transition-colors hover:text-crimson-hover hover:decoration-crimson"
           >
-            {renderInlineNodes(node.children, key)}
+            {renderInlineNodes(node.children, key, options)}
           </a>
         );
     }
@@ -184,5 +243,31 @@ export function MarkdownMathContent({
     >
       {renderBlocks(blocks, "md")}
     </div>
+  );
+}
+
+export interface InlineMarkdownMathContentProps {
+  content: string;
+  className?: string;
+  allowLinks?: boolean;
+  inverted?: boolean;
+}
+
+export function InlineMarkdownMathContent({
+  content,
+  className,
+  allowLinks = false,
+  inverted = false,
+}: InlineMarkdownMathContentProps) {
+  const nodes = useMemo(() => parseInlineMarkdown(content), [content]);
+
+  return (
+    <span className={className}>
+      {renderInlineNodes(nodes, "imd", {
+        allowLinks,
+        inverted,
+        inlineTitle: true,
+      })}
+    </span>
   );
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { NotificationTitleText } from "@/components/layout/activity-text";
 import { PageHeader } from "@/components/layout/page-header";
 import { EmptyState, ErrorState } from "@/components/layout/states";
 import { Alert } from "@/components/ui/alert";
@@ -219,7 +220,11 @@ export default async function NotificationsPage({
                         </Badge>
                       </div>
                       <p className="mt-1 text-xs text-muted">
-                        Invited by {invite.inviterDisplayName} · Expires{" "}
+                        Invited by{" "}
+                        <strong className="font-semibold text-ink">
+                          {invite.inviterDisplayName}
+                        </strong>{" "}
+                        · Expires{" "}
                         <span className="tabular-nums">
                           {formatDate(invite.expiresAt)}
                         </span>
@@ -355,9 +360,12 @@ export default async function NotificationsPage({
                         <div className="flex flex-wrap items-center gap-2">
                           <Link
                             href={item.targetHref}
-                            className="text-sm font-medium text-ink transition-colors hover:text-crimson hover:underline"
+                            className="group text-sm font-normal text-ink transition-colors hover:text-crimson hover:underline"
                           >
-                            {item.title}
+                            <NotificationTitleText
+                              title={item.title}
+                              actorDisplayName={item.actorDisplayName}
+                            />
                           </Link>
                           {!item.isRead ? (
                             <Badge variant="accent">Unread</Badge>

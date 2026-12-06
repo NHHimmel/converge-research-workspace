@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { PencilIcon } from "@/components/ui/icons";
 import { THREAD_EDIT_WINDOW_MS } from "@/modules/discussions/types";
+import { LazyInlineMarkdownMath } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/lazy-markdown-content";
 
 const LazyEditThreadTitleForm = lazy(() =>
   import(
@@ -93,7 +94,7 @@ export function ThreadHeaderCard({
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-base font-semibold leading-snug tracking-tight text-ink">
-            {displayTitle}
+            <LazyInlineMarkdownMath content={displayTitle} allowLinks />
           </h2>
           {statusBadge}
         </div>

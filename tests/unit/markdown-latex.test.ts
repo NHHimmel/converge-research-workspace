@@ -178,6 +178,23 @@ describe("markdown-parser & katex-render - LaTeX math support", () => {
     const invalidHtml = renderLatexToString("\\frac{1}{", false);
     expect(invalidHtml).toContain("katex-error");
   });
+
+  it("parses inline Markdown and LaTeX cleanly for thread titles and opening prompts", () => {
+    const nodes = parseInlineMarkdown(
+      "Does **Theorem 1** imply $E = mc^2$ for *sparse* `kv_cache`?",
+    );
+    expect(nodes).toEqual([
+      { type: "text", value: "Does " },
+      { type: "strong", children: [{ type: "text", value: "Theorem 1" }] },
+      { type: "text", value: " imply " },
+      { type: "inline_math", tex: "E = mc^2" },
+      { type: "text", value: " for " },
+      { type: "em", children: [{ type: "text", value: "sparse" }] },
+      { type: "text", value: " " },
+      { type: "code", value: "kv_cache" },
+      { type: "text", value: "?" },
+    ]);
+  });
 });
 
 describe("XSS and HTML sanitization", () => {

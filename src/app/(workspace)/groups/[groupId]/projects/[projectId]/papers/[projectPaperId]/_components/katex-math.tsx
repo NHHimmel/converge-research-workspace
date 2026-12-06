@@ -31,7 +31,7 @@ export function KatexMath({ tex, displayMode = false }: KatexMathProps) {
   return (
     <span
       ref={containerRef}
-      className="inline-block max-w-full overflow-x-auto align-baseline text-ink"
+      className="inline-block max-w-full overflow-x-auto align-baseline text-current"
     />
   );
 }
