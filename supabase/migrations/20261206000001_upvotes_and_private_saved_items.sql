@@ -104,7 +104,6 @@ CREATE TABLE public.user_saved_categories (
   name text NOT NULL CHECK (
     btrim(name) = name
     AND length(name) BETWEEN 1 AND 80
-    AND position(chr(0) in name) = 0
   ),
   is_default boolean NOT NULL DEFAULT false,
   sort_order integer NOT NULL DEFAULT 100 CHECK (sort_order >= 0),
