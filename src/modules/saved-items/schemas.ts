@@ -18,12 +18,14 @@ export const createCategorySchema = z.object({
 
 export type CreateCategoryInput = z.input<typeof createCategorySchema>;
 
+export const SAVED_ITEM_SUMMARY_MAX_LENGTH = 8000;
+
 export const saveItemSchema = z.object({
   projectId: uuidSchema,
   sourceContributionId: uuidSchema,
   categoryId: uuidSchema,
   title: boundedString(1, 200),
-  summary: boundedString(1, 2000),
+  summary: boundedString(1, SAVED_ITEM_SUMMARY_MAX_LENGTH),
   groupId: emptyStringToUndefined(uuidSchema),
 });
 
@@ -33,7 +35,7 @@ export const updateSavedItemSchema = z.object({
   savedItemId: uuidSchema,
   categoryId: uuidSchema,
   title: boundedString(1, 200),
-  summary: boundedString(1, 2000),
+  summary: boundedString(1, SAVED_ITEM_SUMMARY_MAX_LENGTH),
 });
 
 export type UpdateSavedItemInput = z.input<typeof updateSavedItemSchema>;

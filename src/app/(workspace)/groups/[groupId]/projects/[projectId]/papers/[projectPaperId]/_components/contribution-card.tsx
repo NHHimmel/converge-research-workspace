@@ -132,6 +132,81 @@ function MoreDotsIcon() {
   );
 }
 
+const COLLAPSED_MAX_HEIGHT_PX = 288;
+const OVERFLOW_EPSILON_PX = 4;
+
+function CollapsibleCommentBody({
+  body,
+  isRoot,
+}: {
+  body: string;
+  isRoot: boolean;
+}) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) {
+      return;
+    }
+
+    const measure = () => {
+      setIsOverflowing(
+        el.scrollHeight > COLLAPSED_MAX_HEIGHT_PX + OVERFLOW_EPSILON_PX,
+      );
+    };
+
+    measure();
+
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [body]);
+
+  const isClamped = !expanded && isOverflowing;
+
+  return (
+    <div>
+      <div
+        className={
+          isClamped ? "relative max-h-72 overflow-hidden" : "relative"
+        }
+      >
+        <div ref={contentRef}>
+          <LazyMarkdownMathContent content={body} />
+        </div>
+        {isClamped ? (
+          <div
+            aria-hidden="true"
+            className={[
+              "pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t to-transparent",
+              isRoot
+                ? "from-surface via-surface/85"
+                : "from-canvas via-canvas/85",
+            ].join(" ")}
+          />
+        ) : null}
+      </div>
+      {isOverflowing ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+          className="mt-1.5 text-xs font-medium text-crimson transition-colors hover:text-crimson-hover hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-crimson"
+        >
+          {expanded ? "Show less" : "Read more"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export interface ContributionCardProps {
   contribution: RootContributionDTO;
   groupId: string;
@@ -389,7 +464,7 @@ function ContributionEntry({
         </blockquote>
       ) : null}
 
-      <LazyMarkdownMathContent content={item.body} />
+      <CollapsibleCommentBody body={item.body} isRoot={isRoot} />
 
       <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2">
         <div className="flex items-center gap-1">
@@ -615,7 +690,7 @@ export function ContributionCard({
           {visibleReplies.map((reply) => (
             <div
               key={reply.id}
-              className="rounded-md border border-border bg-canvas/70 p-3.5"
+              className="rounded-md border border-border bg-canvas p-3.5"
             >
               <ContributionEntry
                 item={reply}

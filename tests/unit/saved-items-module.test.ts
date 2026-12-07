@@ -12,6 +12,7 @@ import {
   listMySavedItemsQuerySchema,
   listProjectSavedItemsQuerySchema,
   removeSavedItemSchema,
+  SAVED_ITEM_SUMMARY_MAX_LENGTH,
   saveItemSchema,
   updateSavedItemSchema,
 } from "@/modules/saved-items/schemas";
@@ -663,13 +664,23 @@ describe("saved-items module schemas", () => {
       );
       expect(saveOk.data.groupId).toBeUndefined();
     }
+    expect(SAVED_ITEM_SUMMARY_MAX_LENGTH).toBe(8000);
+    expect(
+      saveItemSchema.safeParse({
+        projectId: PROJECT_1_ID,
+        sourceContributionId: CONTRIB_1_ID,
+        categoryId: PAPER_1_ID,
+        title: "Valid long LaTeX summary",
+        summary: "a".repeat(SAVED_ITEM_SUMMARY_MAX_LENGTH),
+      }).success,
+    ).toBe(true);
     expect(
       saveItemSchema.safeParse({
         projectId: PROJECT_1_ID,
         sourceContributionId: CONTRIB_1_ID,
         categoryId: PAPER_1_ID,
         title: "Valid",
-        summary: "a".repeat(2001),
+        summary: "a".repeat(SAVED_ITEM_SUMMARY_MAX_LENGTH + 1),
       }).success,
     ).toBe(false);
 
@@ -678,9 +689,17 @@ describe("saved-items module schemas", () => {
         savedItemId: CONTRIB_1_ID,
         categoryId: PAPER_1_ID,
         title: "Updated",
-        summary: "Updated summary",
+        summary: "a".repeat(SAVED_ITEM_SUMMARY_MAX_LENGTH),
       }).success,
     ).toBe(true);
+    expect(
+      updateSavedItemSchema.safeParse({
+        savedItemId: CONTRIB_1_ID,
+        categoryId: PAPER_1_ID,
+        title: "Updated",
+        summary: "a".repeat(SAVED_ITEM_SUMMARY_MAX_LENGTH + 1),
+      }).success,
+    ).toBe(false);
     expect(
       removeSavedItemSchema.safeParse({ savedItemId: "not-a-uuid" }).success,
     ).toBe(false);

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ErrorState } from "@/components/layout/states";
 import { Button, buttonClasses } from "@/components/ui/button";
 import {
@@ -19,6 +19,58 @@ import {
   LazyInlineMarkdownMath,
   LazyMarkdownMathContent,
 } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/lazy-markdown-content";
+
+const PREVIEW_MAX_HEIGHT_PX = 112;
+const OVERFLOW_EPSILON_PX = 4;
+
+function ClampedSavedSummaryPreview({ summary }: { summary: string }) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) {
+      return;
+    }
+
+    const measure = () => {
+      setIsOverflowing(
+        el.scrollHeight > PREVIEW_MAX_HEIGHT_PX + OVERFLOW_EPSILON_PX,
+      );
+    };
+
+    measure();
+
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [summary]);
+
+  return (
+    <div
+      className={
+        isOverflowing ? "relative max-h-28 overflow-hidden" : "relative"
+      }
+    >
+      <div ref={contentRef}>
+        <LazyMarkdownMathContent
+          content={summary}
+          className="text-ink-secondary [&_p]:text-ink-secondary"
+        />
+      </div>
+      {isOverflowing ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-canvas via-canvas/85 to-transparent"
+        />
+      ) : null}
+    </div>
+  );
+}
 
 export interface ProjectSavedItemsCardProps {
   projectId: string;
@@ -203,10 +255,7 @@ export function ProjectSavedItemsCard({
                       )}
                     </div>
 
-                    <LazyMarkdownMathContent
-                      content={item.summary}
-                      className="line-clamp-3 text-ink-secondary [&_p]:text-ink-secondary"
-                    />
+                    <ClampedSavedSummaryPreview summary={item.summary} />
 
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-border/70 pt-2 text-xs text-muted">
                       {item.paperTitle ? (

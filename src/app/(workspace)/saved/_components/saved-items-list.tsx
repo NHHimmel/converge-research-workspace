@@ -25,6 +25,73 @@ const LazySaveItemModal = lazy(() =>
   })),
 );
 
+const COLLAPSED_MAX_HEIGHT_PX = 192;
+const OVERFLOW_EPSILON_PX = 4;
+
+function CollapsibleSavedSummary({ summary }: { summary: string }) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) {
+      return;
+    }
+
+    const measure = () => {
+      setIsOverflowing(
+        el.scrollHeight > COLLAPSED_MAX_HEIGHT_PX + OVERFLOW_EPSILON_PX,
+      );
+    };
+
+    measure();
+
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [summary]);
+
+  const isClamped = !expanded && isOverflowing;
+
+  return (
+    <div>
+      <div
+        className={
+          isClamped ? "relative max-h-48 overflow-hidden" : "relative"
+        }
+      >
+        <div ref={contentRef}>
+          <LazyMarkdownMathContent
+            content={summary}
+            className="text-ink-secondary [&_p]:text-ink-secondary"
+          />
+        </div>
+        {isClamped ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-surface via-surface/85 to-transparent"
+          />
+        ) : null}
+      </div>
+      {isOverflowing ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+          className="mt-1.5 text-xs font-medium text-crimson transition-colors hover:text-crimson-hover hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-crimson"
+        >
+          {expanded ? "Show less" : "Read more"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export interface SavedItemsListProps {
   initialItems: SavedItemDTO[];
   initialNextCursor: string | null;
@@ -294,10 +361,7 @@ export function SavedItemsList({
                 </div>
               </div>
 
-              <LazyMarkdownMathContent
-                content={item.summary}
-                className="text-ink-secondary [&_p]:text-ink-secondary"
-              />
+              <CollapsibleSavedSummary summary={item.summary} />
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs text-muted">
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">

@@ -40,14 +40,7 @@ export interface SaveItemModalProps {
 }
 
 function buildDefaultSummary(raw: string | undefined): string {
-  if (!raw) {
-    return "";
-  }
-  const trimmed = raw.trim();
-  if (trimmed.length <= 300) {
-    return trimmed;
-  }
-  return `${trimmed.slice(0, 297)}...`;
+  return raw ? raw.trim() : "";
 }
 
 const CONTROL_CLASSES =
@@ -501,7 +494,7 @@ export function SaveItemModal({
               id={`${idPrefix}-summary`}
               name="summary"
               required
-              maxLength={2000}
+              maxLength={8000}
               rows={4}
               disabled={isBusy}
               value={summary}

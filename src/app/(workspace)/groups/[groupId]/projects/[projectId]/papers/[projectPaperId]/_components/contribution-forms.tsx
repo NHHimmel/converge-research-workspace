@@ -23,12 +23,14 @@ import type {
   EpistemicRole,
 } from "@/lib/validation/primitives";
 import {
+  createThreadAction,
   editContributionAction,
   softDeleteContributionAction,
 } from "@/modules/discussions/actions";
 import type {
   ContributionItemDTO,
   DiscussionActionResult,
+  ThreadListItemDTO,
 } from "@/modules/discussions/types";
 import {
   CONTRIBUTION_TYPE_OPTIONS,
@@ -434,5 +436,110 @@ export function DeleteContributionDialog({
         </div>
       </div>
     </dialog>
+  );
+}
+
+export interface CreateThreadFormPanelProps {
+  groupId: string;
+  projectId: string;
+  projectPaperId: string;
+  defaultExpanded: boolean;
+  onClose: () => void;
+}
+
+export function CreateThreadFormPanel({
+  groupId,
+  projectId,
+  projectPaperId,
+  defaultExpanded,
+  onClose,
+}: CreateThreadFormPanelProps) {
+  const router = useRouter();
+  const inputId = useId();
+  const [title, setTitle] = useState("");
+  const lastCreatedIdRef = useRef<string | null>(null);
+
+  const [actionState, formAction] = useActionState<
+    DiscussionActionResult<ThreadListItemDTO> | null,
+    FormData
+  >(createThreadAction, null);
+
+  useEffect(() => {
+    if (
+      actionState?.ok &&
+      actionState.data?.id &&
+      lastCreatedIdRef.current !== actionState.data.id
+    ) {
+      lastCreatedIdRef.current = actionState.data.id;
+      setTitle("");
+      if (!defaultExpanded) {
+        onClose();
+      }
+      router.push(
+        `/groups/${groupId}/projects/${projectId}/papers/${projectPaperId}?thread=${actionState.data.id}`,
+      );
+      router.refresh();
+    }
+  }, [
+    actionState,
+    defaultExpanded,
+    groupId,
+    onClose,
+    projectId,
+    projectPaperId,
+    router,
+  ]);
+
+  const fieldErrors =
+    actionState && !actionState.ok ? actionState.fieldErrors : undefined;
+
+  return (
+    <form
+      action={formAction}
+      className="space-y-3 rounded-lg border border-border bg-canvas p-4"
+    >
+      <input type="hidden" name="groupId" value={groupId} />
+      <input type="hidden" name="projectId" value={projectId} />
+      <input type="hidden" name="projectPaperId" value={projectPaperId} />
+
+      {actionState && !actionState.ok ? (
+        <Alert variant="error">{actionState.error}</Alert>
+      ) : null}
+
+      <FormField
+        htmlFor={inputId}
+        label="New discussion thread"
+        required
+        hint="Focus on a method, section, or question. Supports inline Markdown and $LaTeX$."
+        error={fieldErrors?.title}
+      >
+        <Input
+          id={inputId}
+          name="title"
+          type="text"
+          required
+          maxLength={200}
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="e.g. Dataset generalization & baseline fairness"
+          hasError={Boolean(fieldErrors?.title)}
+        />
+      </FormField>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <SubmitButton
+          variant="primary"
+          size="sm"
+          pendingLabel="Creating thread..."
+        >
+          Create thread
+        </SubmitButton>
+        {!defaultExpanded ? (
+          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+        ) : null}
+      </div>
+    </form>
   );
 }
