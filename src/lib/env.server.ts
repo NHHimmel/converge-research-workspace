@@ -26,6 +26,7 @@ export type ServerEnv = z.infer<typeof serverEnvSchema>;
  */
 export function getServerEnv(): ServerEnv {
   const parsed = serverEnvSchema.safeParse({
+    NEXT_PUBLIC_SITE_URL: emptyToUndefined(process.env.NEXT_PUBLIC_SITE_URL),
     NEXT_PUBLIC_APP_URL: emptyToUndefined(process.env.NEXT_PUBLIC_APP_URL),
     NEXT_PUBLIC_APP_NAME: emptyToUndefined(process.env.NEXT_PUBLIC_APP_NAME),
     NEXT_PUBLIC_SUPABASE_URL: emptyToUndefined(process.env.NEXT_PUBLIC_SUPABASE_URL),

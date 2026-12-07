@@ -35,12 +35,12 @@ export default async function VerifyEmailPage({
               <>
                 We sent a verification link to{" "}
                 <span className="font-medium">{email}</span>. Open the link in
-                your email to verify your account and continue to onboarding.
+                your email to verify your account and continue.
               </>
             ) : (
               <>
                 Open the verification link sent to your email address to verify
-                your account and continue to onboarding.
+                your account and continue.
               </>
             )}
           </Alert>

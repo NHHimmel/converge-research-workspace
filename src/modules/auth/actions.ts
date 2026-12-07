@@ -89,6 +89,49 @@ async function getSafeRequestHeaders(): Promise<Pick<Headers, "get"> | null> {
   }
 }
 
+function isSupabaseRateLimitError(error: {
+  status?: number;
+  code?: string;
+  message?: string;
+}): boolean {
+  if (error.status === 429) {
+    return true;
+  }
+  const code = (error.code ?? "").toLowerCase();
+  if (
+    code === "over_email_send_rate_limit" ||
+    code === "over_request_rate_limit"
+  ) {
+    return true;
+  }
+  const message = (error.message ?? "").toLowerCase();
+  return (
+    message.includes("rate limit") ||
+    message.includes("too many requests") ||
+    message.includes("for security purposes, you can only request this after")
+  );
+}
+
+function formatSupabaseRateLimitMessage(
+  error: {
+    code?: string;
+    message?: string;
+  },
+  fallback: string,
+): string {
+  const rawMessage = error.message?.trim() ?? "";
+  if (
+    rawMessage.length > 0 &&
+    /for security purposes,\s*you can only request this after/i.test(rawMessage)
+  ) {
+    return rawMessage;
+  }
+  if ((error.code ?? "").toLowerCase() === "over_email_send_rate_limit") {
+    return fallback;
+  }
+  return rawMessage.length > 0 ? rawMessage : fallback;
+}
+
 function mapActionError(
   err: unknown,
   fallbackMessage: string,
@@ -171,18 +214,24 @@ export async function signUpAction(
         code: error.code,
       });
 
-      if (error.status === 429) {
+      if (isSupabaseRateLimitError(error)) {
         return {
           ok: false,
-          error: "Too many requests. Please try again later.",
+          error: formatSupabaseRateLimitMessage(
+            error,
+            "Email rate limit reached. Please wait a few minutes before requesting another verification email, or sign in if you already created an account.",
+          ),
           code: "RATE_LIMITED",
         };
       }
 
       return {
         ok: false,
-        error: error.message || "Unable to create account.",
-        code: "VALIDATION_ERROR",
+        error: error.message?.trim() || "Unable to create account.",
+        code:
+          error.status !== undefined && error.status >= 500
+            ? "INTERNAL_ERROR"
+            : "VALIDATION_ERROR",
       };
     }
 
@@ -360,38 +409,57 @@ export async function resendVerificationAction(
   try {
     await applyAuthRateLimit("resend", requestId);
 
-    const nextAfterVerify = parsed.data.invite
-      ? `/onboarding?invite=${encodeURIComponent(parsed.data.invite)}`
-      : "/onboarding";
-
     const requestHeaders = await getSafeRequestHeaders();
+    const emailRedirectTo = parsed.data.invite
+      ? buildAuthCallbackUrl(
+          `/onboarding?invite=${encodeURIComponent(parsed.data.invite)}`,
+          requestHeaders,
+        )
+      : buildAuthCallbackUrl("/dashboard", requestHeaders);
+
     const supabase = await createServerSupabaseClient();
     const { error } = await supabase.auth.resend({
       type: "signup",
       email: parsed.data.email,
       options: {
-        emailRedirectTo: buildAuthCallbackUrl(nextAfterVerify, requestHeaders),
+        emailRedirectTo,
       },
     });
 
     if (error) {
-      if (error.status === 429) {
+      log.warn("Supabase resend verification returned an error", {
+        status: error.status,
+        code: error.code,
+        message: error.message,
+      });
+
+      if (isSupabaseRateLimitError(error)) {
         return {
           ok: false,
-          error: "Too many requests. Please try again later.",
+          error: formatSupabaseRateLimitMessage(
+            error,
+            "Email rate limit reached. Please wait a few minutes before requesting another verification link.",
+          ),
           code: "RATE_LIMITED",
         };
       }
-      log.warn("Supabase resend verification returned non-429 error", {
-        status: error.status,
-        code: error.code,
-      });
+
+      return {
+        ok: false,
+        error:
+          error.message?.trim() ||
+          "Unable to resend verification email right now.",
+        code:
+          error.status !== undefined && error.status >= 500
+            ? "INTERNAL_ERROR"
+            : "VALIDATION_ERROR",
+      };
     }
 
     return {
       ok: true,
       message:
-        "If an unverified account exists for that email, a new verification link has been sent.",
+        "If an unverified account exists for this email, a new verification link has been sent.",
     };
   } catch (err) {
     log.error("resendVerificationAction failed", { error: err });
@@ -441,28 +509,44 @@ export async function requestPasswordResetAction(
     const { error } = await supabase.auth.resetPasswordForEmail(
       parsed.data.email,
       {
-        redirectTo: buildAuthCallbackUrl("/auth/reset-password", requestHeaders),
+        redirectTo: buildAuthCallbackUrl("/update-password", requestHeaders),
       },
     );
 
     if (error) {
-      if (error.status === 429) {
+      log.warn("Supabase resetPasswordForEmail returned an error", {
+        status: error.status,
+        code: error.code,
+        message: error.message,
+      });
+
+      if (isSupabaseRateLimitError(error)) {
         return {
           ok: false,
-          error: "Too many requests. Please try again later.",
+          error: formatSupabaseRateLimitMessage(
+            error,
+            "Email rate limit reached. Please wait a few minutes before requesting another password reset link.",
+          ),
           code: "RATE_LIMITED",
         };
       }
-      log.warn("Supabase resetPasswordForEmail returned non-429 error", {
-        status: error.status,
-        code: error.code,
-      });
+
+      return {
+        ok: false,
+        error:
+          error.message?.trim() ||
+          "Unable to send password reset email right now.",
+        code:
+          error.status !== undefined && error.status >= 500
+            ? "INTERNAL_ERROR"
+            : "VALIDATION_ERROR",
+      };
     }
 
     return {
       ok: true,
       message:
-        "If an account exists for that email, a password reset link has been sent.",
+        "If an account exists for this email, a password reset link has been sent.",
     };
   } catch (err) {
     log.error("requestPasswordResetAction failed", { error: err });
@@ -473,12 +557,12 @@ export async function requestPasswordResetAction(
   }
 }
 
-export async function resetPasswordAction(
-  _prevState: ActionResult | null,
+async function performPasswordUpdate(
+  actionName: string,
   formData: FormData,
 ): Promise<ActionResult> {
   const requestId = createRequestId();
-  const log = logger.withContext({ requestId, action: "resetPasswordAction" });
+  const log = logger.withContext({ requestId, action: actionName });
 
   if (!isSupabaseConfigured()) {
     return {
@@ -518,11 +602,27 @@ export async function resetPasswordAction(
       log.warn("Supabase updateUser password failed", {
         status: error.status,
         code: error.code,
+        message: error.message,
       });
+
+      if (isSupabaseRateLimitError(error)) {
+        return {
+          ok: false,
+          error: formatSupabaseRateLimitMessage(
+            error,
+            "Email rate limit reached. Please wait a few minutes before requesting another password reset link.",
+          ),
+          code: "RATE_LIMITED",
+        };
+      }
+
       return {
         ok: false,
-        error: error.message || "Unable to update password.",
-        code: "VALIDATION_ERROR",
+        error: error.message?.trim() || "Unable to update password.",
+        code:
+          error.status !== undefined && error.status >= 500
+            ? "INTERNAL_ERROR"
+            : "VALIDATION_ERROR",
       };
     }
 
@@ -537,11 +637,25 @@ export async function resetPasswordAction(
         code: "UNAUTHENTICATED",
       };
     }
-    log.error("resetPasswordAction failed", { error: err });
+    log.error(`${actionName} failed`, { error: err });
     return mapActionError(err, "Unable to update password right now.");
   }
 
   redirect(redirectTarget);
+}
+
+export async function updatePasswordAction(
+  _prevState: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
+  return performPasswordUpdate("updatePasswordAction", formData);
+}
+
+export async function resetPasswordAction(
+  _prevState: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
+  return performPasswordUpdate("resetPasswordAction", formData);
 }
 
 export async function completeOnboardingAction(

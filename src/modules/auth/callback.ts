@@ -4,8 +4,11 @@ import { createServerClient, type SetAllCookies } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getPublicEnv, isSupabaseConfigured } from "@/lib/env";
+import { resolveSiteUrl } from "@/lib/http/origin";
 import { createRequestId, logger } from "@/lib/logging/logger";
 import { sanitizeNextPath } from "@/modules/auth/schemas";
+
+export { resolveSiteUrl };
 
 export type CallbackCookieToSet = Parameters<SetAllCookies>[0][number];
 
@@ -56,98 +59,21 @@ export interface HandleAuthCallbackDeps {
   ) => AuthCallbackClientLike;
 }
 
-function isLoopbackHost(hostname: string): boolean {
-  const normalized = hostname.toLowerCase();
-  return (
-    normalized === "localhost" ||
-    normalized === "127.0.0.1" ||
-    normalized === "::1" ||
-    normalized === "[::1]"
-  );
-}
-
-function tryParseOrigin(rawUrl: string | null | undefined): URL | null {
-  if (!rawUrl) {
-    return null;
-  }
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function resolveBaseOrigin(
-  requestHeaders?: Pick<Headers, "get"> | null,
-): string {
-  const configuredUrl =
-    tryParseOrigin(process.env.NEXT_PUBLIC_APP_URL) ??
-    new URL("http://localhost:3000");
-
-  if (!requestHeaders) {
-    return configuredUrl.origin;
-  }
-
-  const originHeader = tryParseOrigin(requestHeaders.get("origin"));
-  let candidate = originHeader;
-
-  if (!candidate) {
-    const forwardedHost = requestHeaders
-      .get("x-forwarded-host")
-      ?.split(",")[0]
-      ?.trim();
-    const host = forwardedHost || requestHeaders.get("host")?.trim();
-    if (host && !/[\s/@\\]/.test(host)) {
-      const forwardedProto = requestHeaders
-        .get("x-forwarded-proto")
-        ?.split(",")[0]
-        ?.trim()
-        .toLowerCase();
-      const proto =
-        forwardedProto === "http" || forwardedProto === "https"
-          ? forwardedProto
-          : configuredUrl.protocol.replace(":", "");
-      candidate = tryParseOrigin(`${proto}://${host}`);
-    }
-  }
-
-  if (!candidate) {
-    return configuredUrl.origin;
-  }
-
-  if (candidate.origin === configuredUrl.origin) {
-    return candidate.origin;
-  }
-
-  if (
-    isLoopbackHost(candidate.hostname) &&
-    isLoopbackHost(configuredUrl.hostname)
-  ) {
-    return candidate.origin;
-  }
-
-  return configuredUrl.origin;
-}
-
 /**
  * Builds the `/auth/callback` redirect URL for Supabase signup, resend, and recovery emails.
- * Uses the incoming loopback origin when running locally (e.g., localhost vs 127.0.0.1) so
- * PKCE code-verifier cookies match the callback host, and omits `?next=` for the default
- * `/onboarding` target.
+ * Resolves the live site URL from `NEXT_PUBLIC_SITE_URL` or incoming request headers
+ * (never hardcoding localhost when a live origin is available), and omits `?next=` for the
+ * default `/dashboard` target.
  */
 export function buildAuthCallbackUrl(
-  nextPath: string,
+  nextPath = "/dashboard",
   requestHeaders?: Pick<Headers, "get"> | null,
 ): string {
-  const baseOrigin = resolveBaseOrigin(requestHeaders);
-  const sanitizedNext = sanitizeNextPath(nextPath, "/onboarding");
+  const baseOrigin = resolveSiteUrl(requestHeaders);
+  const sanitizedNext = sanitizeNextPath(nextPath, "/dashboard");
   const callbackUrl = new URL("/auth/callback", baseOrigin);
 
-  if (sanitizedNext !== "/onboarding") {
+  if (sanitizedNext !== "/dashboard") {
     callbackUrl.searchParams.set("next", sanitizedNext);
   }
 
@@ -280,12 +206,15 @@ export async function handleAuthCallback(
   const parsedType = emailOtpTypeSchema.safeParse(rawType);
   const fallbackPath =
     parsedType.success && parsedType.data === "recovery"
-      ? "/auth/reset-password"
-      : "/onboarding";
+      ? "/update-password"
+      : "/dashboard";
 
   let targetPath = sanitizeNextPath(rawNext, fallbackPath);
   const safeInvite = extractSafeInvite(rawInvite, targetPath);
-  if (safeInvite && targetPath === "/onboarding") {
+  if (
+    safeInvite &&
+    (targetPath === "/dashboard" || targetPath === "/onboarding")
+  ) {
     targetPath = `/onboarding?invite=${encodeURIComponent(safeInvite)}`;
   }
 
@@ -308,6 +237,8 @@ export async function handleAuthCallback(
 
   const isRecoveryFlow =
     (parsedType.success && parsedType.data === "recovery") ||
+    targetPath === "/update-password" ||
+    targetPath.startsWith("/update-password?") ||
     targetPath === "/auth/reset-password" ||
     targetPath.startsWith("/auth/reset-password?");
 

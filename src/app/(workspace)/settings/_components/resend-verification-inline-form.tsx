@@ -1,7 +1,6 @@
 "use client";
 
 import { useActionState } from "react";
-import { Alert } from "@/components/ui/alert";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { resendVerificationAction } from "@/modules/auth/actions";
 import type { ActionResult } from "@/modules/auth/types";
@@ -24,11 +23,20 @@ export function ResendVerificationInlineForm({
 
       {state ? (
         state.ok ? (
-          <Alert variant="success">
-            {state.message ?? "Verification link sent if eligible."}
-          </Alert>
+          <div
+            role="status"
+            className="rounded-md border border-border bg-canvas px-3.5 py-2.5 text-sm leading-5 text-ink"
+          >
+            {state.message ??
+              "If an unverified account exists for this email, a new verification link has been sent."}
+          </div>
         ) : (
-          <Alert variant="error">{state.error}</Alert>
+          <div
+            role="alert"
+            className="rounded-md border border-crimson-border bg-crimson-tint px-3.5 py-2.5 text-sm leading-5 text-crimson-ink"
+          >
+            {state.error}
+          </div>
         )
       ) : null}
 

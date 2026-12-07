@@ -7,10 +7,13 @@ const PRIVATE_ROUTE_PREFIXES = [
   "/groups",
   "/projects",
   "/papers",
+  "/saved",
   "/notifications",
   "/settings",
   "/onboarding",
   "/invitations",
+  "/update-password",
+  "/auth/reset-password",
 ] as const;
 
 function isPrivateRoute(pathname: string): boolean {

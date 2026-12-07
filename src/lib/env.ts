@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AppError } from "@/lib/errors";
 
 export const publicEnvSchema = z.object({
+  NEXT_PUBLIC_SITE_URL: z.string().url().optional(),
   NEXT_PUBLIC_APP_URL: z.string().url().default("http://localhost:3000"),
   NEXT_PUBLIC_APP_NAME: z.string().trim().min(1).default("Research Workspace"),
   NEXT_PUBLIC_SUPABASE_URL: z
@@ -41,6 +42,7 @@ export function formatMissingEnvMessage(scope: string, error: z.ZodError): strin
  */
 export function getPublicEnv(): PublicEnv {
   const parsed = publicEnvSchema.safeParse({
+    NEXT_PUBLIC_SITE_URL: emptyToUndefined(process.env.NEXT_PUBLIC_SITE_URL),
     NEXT_PUBLIC_APP_URL: emptyToUndefined(process.env.NEXT_PUBLIC_APP_URL),
     NEXT_PUBLIC_APP_NAME: emptyToUndefined(process.env.NEXT_PUBLIC_APP_NAME),
     NEXT_PUBLIC_SUPABASE_URL: emptyToUndefined(process.env.NEXT_PUBLIC_SUPABASE_URL),
