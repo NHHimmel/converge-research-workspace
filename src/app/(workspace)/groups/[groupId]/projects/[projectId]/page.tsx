@@ -23,9 +23,12 @@ import {
   READING_STATUS_VARIANTS,
 } from "@/modules/papers/types";
 import { getProjectOverview } from "@/modules/projects/service";
-import { listProjectSavedItems } from "@/modules/saved-items/service";
+import {
+  countProjectSavedItems,
+  listProjectSavedItems,
+} from "@/modules/saved-items/service";
 import { ProjectHeaderNav } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/_components/project-header-nav";
-import { ProjectSavedItemsList } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/_components/project-saved-items-card";
+import { ProjectSavedItemsCard } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/_components/project-saved-items-card";
 import { ThreadStatusBadge } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/discussion-badges";
 import { LazyInlineMarkdownMath } from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/lazy-markdown-content";
 
@@ -76,7 +79,7 @@ export default async function ProjectOverviewPage({
 
   const { groupId, projectId } = await params;
 
-  const [overviewRes, papersRes, threadsRes, savedItemsRes] =
+  const [overviewRes, papersRes, threadsRes, savedItemsRes, savedCountRes] =
     await Promise.allSettled([
       getProjectOverview(projectId, session.userId, groupId),
       listProjectPapers(projectId, session.userId, groupId, { limit: 5 }),
@@ -84,6 +87,7 @@ export default async function ProjectOverviewPage({
       listProjectSavedItems(projectId, session.userId, groupId, {
         limit: 4,
       }),
+      countProjectSavedItems(projectId, session.userId, groupId),
     ]);
 
   if (overviewRes.status === "rejected") {
@@ -93,7 +97,7 @@ export default async function ProjectOverviewPage({
     throw overviewRes.reason;
   }
 
-  for (const res of [papersRes, threadsRes, savedItemsRes]) {
+  for (const res of [papersRes, threadsRes, savedItemsRes, savedCountRes]) {
     if (res.status === "rejected" && isAuthzError(res.reason)) {
       return <PermissionDeniedState backHref="/dashboard" />;
     }
@@ -107,8 +111,14 @@ export default async function ProjectOverviewPage({
     papersRes.status === "fulfilled" ? papersRes.value.items : null;
   const recentThreads =
     threadsRes.status === "fulfilled" ? threadsRes.value.items : null;
-  const savedItemsPage =
-    savedItemsRes.status === "fulfilled" ? savedItemsRes.value : null;
+  const recentSavedItems =
+    savedItemsRes.status === "fulfilled" ? savedItemsRes.value.items : null;
+  const savedItemsTotalCount =
+    savedCountRes.status === "fulfilled"
+      ? savedCountRes.value
+      : recentSavedItems !== null
+        ? recentSavedItems.length
+        : null;
 
   return (
     <div className="space-y-6">
@@ -276,46 +286,11 @@ export default async function ProjectOverviewPage({
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <CardTitle>Saved</CardTitle>
-                    <span className="inline-flex items-center rounded-full border border-border bg-canvas px-2 py-0.5 text-[11px] font-medium text-muted">
-                      Private
-                    </span>
-                  </div>
-                  <CardDescription className="mt-1">
-                    Your private saved notes from discussions in this project.
-                  </CardDescription>
-                </div>
-                <Link
-                  href="/saved"
-                  className={buttonClasses({ variant: "secondary", size: "sm" })}
-                >
-                  <span>View all</span>
-                  <ChevronRightIcon className="h-3.5 w-3.5" />
-                </Link>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {savedItemsPage === null ? (
-                <ErrorState
-                  title="Unable to load saved notes"
-                  description="Refresh to retry loading your saved items."
-                />
-              ) : (
-                <ProjectSavedItemsList
-                  groupId={project.groupId}
-                  projectId={project.id}
-                  initialItems={savedItemsPage.items}
-                  initialNextCursor={savedItemsPage.nextCursor}
-                  initialHasMore={savedItemsPage.hasMore}
-                />
-              )}
-            </CardContent>
-          </Card>
+          <ProjectSavedItemsCard
+            projectId={project.id}
+            initialItems={recentSavedItems}
+            initialTotalCount={savedItemsTotalCount}
+          />
         </div>
 
         <div className="space-y-6">

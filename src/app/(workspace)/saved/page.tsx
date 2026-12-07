@@ -18,6 +18,7 @@ interface SavedPageProps {
   searchParams: Promise<{
     category?: string;
     project?: string;
+    projectId?: string;
   }>;
 }
 
@@ -42,14 +43,20 @@ export default async function SavedPage({ searchParams }: SavedPageProps) {
     redirect("/auth/signin?next=%2Fsaved");
   }
 
-  const { category: rawCategory, project: rawProject } = await searchParams;
+  const {
+    category: rawCategory,
+    project: rawProjectParam,
+    projectId: rawProjectIdParam,
+  } = await searchParams;
 
   const parsedCategory = uuidSchema.safeParse(rawCategory);
   const categoryFilter = parsedCategory.success
     ? parsedCategory.data
     : undefined;
 
-  const parsedProject = uuidSchema.safeParse(rawProject);
+  const parsedProject = uuidSchema.safeParse(
+    rawProjectParam ?? rawProjectIdParam,
+  );
   const projectFilter = parsedProject.success ? parsedProject.data : undefined;
 
   let itemsPage: Awaited<ReturnType<typeof listMySavedItems>> | null = null;
@@ -173,6 +180,7 @@ export default async function SavedPage({ searchParams }: SavedPageProps) {
                 Project
               </label>
               <Select
+                key={projectFilter ?? "all"}
                 id="saved-project-filter"
                 name="project"
                 defaultValue={projectFilter ?? ""}

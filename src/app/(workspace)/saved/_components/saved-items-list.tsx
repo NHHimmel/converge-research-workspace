@@ -14,6 +14,10 @@ import type {
   SavedCategoryDTO,
   SavedItemDTO,
 } from "@/modules/saved-items/types";
+import {
+  LazyInlineMarkdownMath,
+  LazyMarkdownMathContent,
+} from "@/app/(workspace)/groups/[groupId]/projects/[projectId]/papers/[projectPaperId]/_components/lazy-markdown-content";
 
 const LazySaveItemModal = lazy(() =>
   import("@/components/saved-items/save-item-modal").then((mod) => ({
@@ -239,7 +243,7 @@ export function SavedItemsList({
                     </span>
                   </div>
                   <h2 className="font-serif text-base font-semibold leading-snug text-ink">
-                    {item.title}
+                    <LazyInlineMarkdownMath content={item.title} />
                   </h2>
                 </div>
 
@@ -290,9 +294,10 @@ export function SavedItemsList({
                 </div>
               </div>
 
-              <p className="text-sm leading-relaxed text-ink-secondary whitespace-pre-line">
-                {item.summary}
-              </p>
+              <LazyMarkdownMathContent
+                content={item.summary}
+                className="text-ink-secondary [&_p]:text-ink-secondary"
+              />
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs text-muted">
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">

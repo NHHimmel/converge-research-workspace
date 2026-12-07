@@ -1112,8 +1112,48 @@ export async function fetchViewerSavedItemsByContributionIds(
 }
 
 /**
+ * Counts the current user's strictly private saved items within a single
+ * project, enforcing active project/group membership. Uses a lightweight
+ * `HEAD` exact count query (zero row payload).
+ */
+export async function countProjectSavedItems(
+  projectId: string,
+  userId: string,
+  expectedGroupId?: string,
+  client?: SavedItemsDbClient,
+): Promise<number> {
+  const validProjectId = assertValidUuidOrNotFound(projectId, "Project");
+  const validExpectedGroupId =
+    expectedGroupId !== undefined
+      ? assertValidUuidOrNotFound(expectedGroupId, "Project")
+      : undefined;
+  const validUserId = assertValidUserId(userId);
+  const db = await resolveUserClient(client);
+
+  await requireProjectAccess(validProjectId, validUserId, {
+    expectedGroupId: validExpectedGroupId,
+    client: db as unknown as DbClientLike,
+  });
+
+  const { count, data, error } = await db
+    .from("promoted_candidates")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", validUserId)
+    .eq("project_id", validProjectId);
+
+  if (error) {
+    throw internalError("Failed to count project saved items");
+  }
+
+  if (typeof count === "number") {
+    return count;
+  }
+  return Array.isArray(data) ? data.length : 0;
+}
+
+/**
  * Fetches the current user's strictly private saved items scoped to a single
- * project (e.g., Project Overview with cursor pagination and "Show more").
+ * project (e.g., Project Overview).
  */
 export async function listProjectSavedItems(
   projectId: string,

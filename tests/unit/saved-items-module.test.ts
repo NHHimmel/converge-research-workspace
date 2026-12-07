@@ -16,6 +16,7 @@ import {
   updateSavedItemSchema,
 } from "@/modules/saved-items/schemas";
 import {
+  countProjectSavedItems,
   createCategory,
   ensureUserSavedCategories,
   fetchViewerSavedItemsByContributionIds,
@@ -957,6 +958,16 @@ describe("saved-items service - save, update, remove, 1:1 upsert, and query help
     expect(updated2.title).toBe("Pre-vote edge cases");
 
     // listProjectSavedItems: scoped to PROJECT_1 + USER_A, DESC cursor pagination + categoryId filter
+    expect(
+      await countProjectSavedItems(PROJECT_1_ID, USER_A_ID, GROUP_1_ID, dbA),
+    ).toBe(2);
+    expect(
+      await countProjectSavedItems(PROJECT_2_ID, USER_A_ID, GROUP_2_ID, dbA),
+    ).toBe(1);
+    expect(
+      await countProjectSavedItems(PROJECT_1_ID, USER_B_ID, GROUP_1_ID, dbB),
+    ).toBe(1);
+
     const projPage1 = await listProjectSavedItems(
       PROJECT_1_ID,
       USER_A_ID,
@@ -1108,7 +1119,13 @@ describe("saved-items service - save, update, remove, 1:1 upsert, and query help
       projectPaperId: PP_1_ID,
       sourceContributionId: CONTRIB_1_ID,
     });
+    expect(
+      await countProjectSavedItems(PROJECT_1_ID, USER_A_ID, GROUP_1_ID, dbA),
+    ).toBe(1);
     // Bob's saved item on CONTRIB_1 is completely unaffected
+    expect(
+      await countProjectSavedItems(PROJECT_1_ID, USER_B_ID, GROUP_1_ID, dbB),
+    ).toBe(1);
     const bobItems = await listProjectSavedItems(
       PROJECT_1_ID,
       USER_B_ID,
@@ -1181,7 +1198,7 @@ describe("saved-items service - strict privacy isolation, cross-user & removed-m
         threadView.items.every((c) => c.viewerSavedItem === null),
       ).toBe(true);
 
-      // 2. listProjectSavedItems
+      // 2. listProjectSavedItems & countProjectSavedItems
       const projectSaved = await listProjectSavedItems(
         PROJECT_1_ID,
         viewerId,
@@ -1190,6 +1207,14 @@ describe("saved-items service - strict privacy isolation, cross-user & removed-m
         viewerDb,
       );
       expect(projectSaved.items).toEqual([]);
+      expect(
+        await countProjectSavedItems(
+          PROJECT_1_ID,
+          viewerId,
+          GROUP_1_ID,
+          viewerDb,
+        ),
+      ).toBe(0);
 
       // 3. listMySavedItems
       const mySaved = await listMySavedItems(viewerId, {}, viewerDb);
@@ -1368,6 +1393,16 @@ describe("saved-items service - strict privacy isolation, cross-user & removed-m
       "NOT_FOUND",
       404,
     );
+    await expectAppError(
+      countProjectSavedItems(PROJECT_1_ID, OUTSIDER_ID, GROUP_1_ID, dbOutsider),
+      "NOT_FOUND",
+      404,
+    );
+    await expectAppError(
+      countProjectSavedItems(PROJECT_1_ID, USER_A_ID, GROUP_2_ID, dbA),
+      "NOT_FOUND",
+      404,
+    );
 
     // Alice saves one item in PROJECT_1 (GROUP_1) and one in PROJECT_2 (GROUP_2)
     const catsA = await ensureUserSavedCategories(USER_A_ID, dbA);
@@ -1439,6 +1474,11 @@ describe("saved-items service - strict privacy isolation, cross-user & removed-m
     );
     await expectAppError(
       listProjectSavedItems(PROJECT_1_ID, USER_A_ID, GROUP_1_ID, {}, dbA),
+      "NOT_FOUND",
+      404,
+    );
+    await expectAppError(
+      countProjectSavedItems(PROJECT_1_ID, USER_A_ID, GROUP_1_ID, dbA),
       "NOT_FOUND",
       404,
     );
